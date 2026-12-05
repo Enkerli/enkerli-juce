@@ -8,11 +8,13 @@
 # arguments, and adds the Linux leg validate.sh doesn't cover.
 #
 # Usage:
-#   suite-build <repo[,repo...]|all> [--formats au,auv3,vst3,clap,lv2] [--ladder] [--fresh] [--ios] [--pull] [--no-install] [--no-clone] [--no-link] [--dry-run]
+#   suite-build <repo[,repo...]|all> [--formats au,auv3,vst3,clap,lv2] [--ladder] [--fresh] [--ios] [--ipad[=DEVICE]] [--no-mac] [--pull] [--any-branch] [--no-install] [--no-clone] [--no-link] [--dry-run]
 #   suite-build --list
+#   suite-build --status [repo[,repo...]]
 #
 # <repo> is a manifest alias below (midicurator, proggenie, pitchfold, vane,
-# serpe, drawnqurve, workspace), a COMMA-separated list of aliases (e.g.
+# cushion, serpe, drawnqurve, workspace, rnd, flue, consort — `--list`, plus
+# any from suite-build.local, below), a COMMA-separated list of aliases (e.g.
 # `drawnqurve,serpe,proggenie` — no spaces), or "all". A list of 2+ aliases
 # gets the same keep-going-and-summarize behavior as "all", just scoped to
 # those repos. Repos are found as SIBLINGS of this script's enkerli-juce
@@ -59,6 +61,19 @@
 #               (a "successful" incremental build can still ship old bytes).
 #   --ios       Also do the iOS unsigned compile, standalone from --ladder
 #               (e.g. you want just the compile check, not the whole ladder).
+#   --ipad[=DEVICE]  Also build the iPadOS apps SIGNED (each Standalone app
+#               carries its AUv3) and install them on an iPad with devicectl.
+#               DEVICE is a name or UDID (or $IPAD); default: the one connected
+#               physical iPad. The signing team is $IOS_TEAM, or per repo from
+#               suite-build.local's ios_team_for (an installed app only takes an
+#               update signed by the same team). Needs Xcode signed in.
+#   --no-mac    Skip the macOS build (with --ipad: the iPad only).
+#   --any-branch  Build a repo that is not on its default branch. Without it,
+#               such a repo FAILS: a branch build would install over the plug-ins
+#               your DAW loads (pair it with --no-install for experiments).
+#   --status    Print, per repo: its branch, how far behind origin it is (as of
+#               the last fetch), its last commit, and when its installed AU,
+#               VST3 and CLAP were built. Builds nothing.
 #   --pull      Update first: music-suite, then each selected repo and its
 #               submodules (git pull --ff-only). Replaces the by-hand
 #               nine-repo for-loop in BUILD.md's Quickstart. A repo with
@@ -88,10 +103,19 @@
 # checkout won't always have every sibling yet — then prints a pass/fail
 # summary and exits non-zero if anything failed.
 #
-# Two repos (MIDIcurator, Progression Studio) commit their WebUI bundle
-# instead of building it live — the trap that shipped GloriArp two weeks
-# stale twice in July 2026. This script ALWAYS regenerates it first for those
-# two, every invocation, so that trap can't recur through this entry point.
+# Four repos (MIDIcurator, Progression Studio, Flue, Consort) commit their
+# WebUI bundle instead of building it live — the trap that shipped GloriArp two
+# weeks stale twice in July 2026. This script ALWAYS regenerates it first for
+# those, every invocation, so that trap can't recur through this entry point.
+#
+# suite-build.local (optional, in SUITE_ROOT, kept out of every repo) adds what
+# is particular to one machine: plug-ins built by their own script, and the
+# iPad signing teams. It is sourced as bash and may define:
+#   local_plugin_spec ALIAS   prints a manifest line (format below) or returns 1
+#   LOCAL_ORDER=(alias ...)   appended to `all`
+#   ios_team_for ALIAS        prints the signing team for that alias's iPad apps
+# A manifest line whose type is "script" runs its prebuild field as the build,
+# in its dir, with --no-install, and --ios (for --ipad), passed on.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -136,17 +160,22 @@ VALIDATE="$JUCE_REPO/tools/validate.sh"
 # by writing here rather than by setting a variable. Before this, a run of
 # `suite-build all --ladder` printed seven bare OK lines and threw away every
 # formatpluginval result behind them (Alex, 2026-07-30: "Not much info, though").
-SB_DETAIL="$(mktemp -d)"
+SB_DETAIL="$(mktemp -d 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/suite-build.XXXXXX")"
 trap 'rm -rf "$SB_DETAIL"' EXIT
 note() { printf '%s\n' "$*" >> "$SB_DETAIL/${alias:-unknown}"; }
 JOBS="$( (sysctl -n hw.ncpu || nproc) 2>/dev/null || echo 4 )"  # macOS has no nproc
 INSTALL_ARG=""
 DRY_RUN=0
 
-# ── Manifest: alias -> "dir|type|code|target|prebuild|linux" ───────────────
-# type: aumi (MIDI effect) | aumu (instrument). prebuild: shell command run
-# in the repo dir before cmake, or "-" for none. linux: 1 if a build-linux
-# (LV2/Standalone/CLAP) configuration is expected to work.
+# ── Manifest: alias -> "dir|type|code|target|name|prebuild|linux|cmake|extra" ─
+# dir: under SUITE_ROOT (may be a subfolder of a repo, e.g. a plug-in inside
+# music-suite). type: aumi (MIDI effect) | aumu (instrument) | aufx (effect) |
+# script (built by its own script: the prebuild field). target: the CMake
+# target base (below). name: the installed bundle's name (PRODUCT_NAME), for
+# --status. prebuild: shell command run in the repo dir before cmake, or "-"
+# for none. linux: 1 if a build-linux (LV2/Standalone/CLAP) configuration is
+# expected to work. cmake: extra configure arguments, or "-". extra: more
+# target bases the same build makes (space-separated: Vane's VaneFX), or "-".
 #
 # The 4th field is the **CMake target base name** (what --formats appends
 # _AU/_VST3/… to), NOT the marketing product name — they differ in two repos
@@ -165,19 +194,32 @@ DRY_RUN=0
 # subscript — an arithmetic expression — which under `set -u` fails as
 # "midicurator: unbound variable" (2026-07-21 field report). A `case`
 # needs nothing newer than bash 3.2.
+#
+# Vane builds Cushion too by default; here Cushion is its own entry (built from
+# Vane/Cushion), so Vane's build is told not to.
 plugin_spec() {
   case "$1" in
-    midicurator) printf '%s\n' "midicurator-plugin|aumi|Mcur|MIDIcurator|node WebUI/build.mjs ${MUSIC_SUITE}/apps/MIDIcurator|1" ;;
-    proggenie)   printf '%s\n' "progression-studio-plugin|aumi|Prst|Progression Studio|node WebUI/build.mjs ${MUSIC_SUITE}/apps/progression-studio|1" ;;
-    pitchfold)   printf '%s\n' "PitchFold|aumi|Pqf1|PitchFold|-|1" ;;
-    vane)        printf '%s\n' "Vane|aumu|VAne|Vane|-|1" ;;
-    serpe)       printf '%s\n' "rhythm_pattern_explorer|aumi|RPEd|Serpe|-|1" ;;
-    drawnqurve)  printf '%s\n' "DrawnQurve|aumi|Dqau|DrawnCurve|-|1" ;;
-    workspace)   printf '%s\n' "workspace-plugin|aumi|Wksp|Workspace|-|1" ;;
-    *) return 1 ;;
+    midicurator) printf '%s\n' "midicurator-plugin|aumi|Mcur|MIDIcurator|MIDIcurator|node WebUI/build.mjs ${MUSIC_SUITE}/apps/MIDIcurator|1|-|-" ;;
+    proggenie)   printf '%s\n' "progression-studio-plugin|aumi|Prst|Progression Studio|Progression Studio|node WebUI/build.mjs ${MUSIC_SUITE}/apps/progression-studio|1|-|-" ;;
+    pitchfold)   printf '%s\n' "PitchFold|aumi|Pqf1|PitchFold|PitchFold|-|1|-|-" ;;
+    vane)        printf '%s\n' "Vane|aumu|VAne|Vane|Vane|-|1|-DVANE_BUILD_CUSHION=OFF|VaneFX" ;;
+    cushion)     printf '%s\n' "Vane/Cushion|aufx|Cush|Cushion|Cushion|-|1|-DCUSHION_PLUGIN=ON|-" ;;
+    serpe)       printf '%s\n' "rhythm_pattern_explorer|aumi|RPEd|Serpe|Serpe|-|1|-|-" ;;
+    drawnqurve)  printf '%s\n' "DrawnQurve|aumi|Dqau|DrawnCurve|DrawnQurve|-|1|-|-" ;;
+    workspace)   printf '%s\n' "workspace-plugin|aumi|Wksp|Workspace|Suite Workspace|-|1|-|-" ;;
+    rnd)         printf '%s\n' "rnd-companion|aumi|Rndc|RndCompanion|RND Companion|-|0|-|-" ;;
+    flue)        printf '%s\n' "Flue|aumi|Flue|Flue|Flue|node WebUI/build.mjs ${MUSIC_SUITE}|0|-|-" ;;
+    consort)     printf '%s\n' "music-suite/plugins/arranger|aumi|Arrg|Consort|Consort|node WebUI/build.mjs ${MUSIC_SUITE}/apps/arranger|1|-|-" ;;
+    *) declare -F local_plugin_spec >/dev/null && local_plugin_spec "$1" || return 1 ;;
   esac
 }
-ORDER=(midicurator proggenie pitchfold vane serpe drawnqurve workspace)
+ORDER=(midicurator proggenie pitchfold vane cushion serpe drawnqurve workspace rnd flue consort)
+LOCAL_ORDER=()
+if [ -f "$SUITE_ROOT/suite-build.local" ]; then
+  # shellcheck source=/dev/null
+  . "$SUITE_ROOT/suite-build.local" || { printf 'FAIL: %s/suite-build.local did not load\n' "$SUITE_ROOT" >&2; exit 1; }
+  [ "${#LOCAL_ORDER[@]}" -gt 0 ] && ORDER+=("${LOCAL_ORDER[@]}")
+fi
 
 # A repo dir under SUITE_ROOT, tolerant of case: the manifest above spells
 # each dir with its real GitHub casing (Vane, PitchFold, DrawnQurve), but a
@@ -197,7 +239,7 @@ resolve_dir() {
 }
 
 usage() {
-  sed -n '2,58p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'
+  sed -n '2,/^set -uo pipefail/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -270,11 +312,77 @@ drop_stale_juce_cache() {   # $@ = build dirs
 }
 
 list() {
-  printf '%-12s %-28s %-5s %-5s %s\n' ALIAS DIR TYPE CODE TARGET
+  printf '%-12s %-30s %-6s %-5s %s\n' ALIAS DIR TYPE CODE TARGET
   for a in "${ORDER[@]}"; do
-    IFS='|' read -r dir type code product _ _ <<<"$(plugin_spec "$a")"
-    printf '%-12s %-28s %-5s %-5s %s\n' "$a" "$dir" "$type" "$code" "$product"
+    IFS='|' read -r dir type code product _ <<<"$(plugin_spec "$a")"
+    printf '%-12s %-30s %-6s %-5s %s\n' "$a" "$dir" "$type" "$code" "$product"
   done
+  exit 0
+}
+
+# The repo a dir belongs to (a plug-in may sit in a subfolder of one).
+repo_of() { git -C "$1" rev-parse --show-toplevel 2>/dev/null; }
+default_branch() {   # $1 = repo
+  local b
+  b="$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)" && { printf '%s\n' "${b#origin/}"; return; }
+  if git -C "$1" show-ref --verify --quiet refs/remotes/origin/main; then echo main; else echo master; fi
+}
+
+# A repo on a branch other than its default one builds that branch — and
+# installs it over the plug-ins every DAW loads. That happened: Vane's checkout
+# sat on an old private branch for weeks (2026-12), so `suite-build vane` would
+# have replaced the current Vane with it. Refuse unless --any-branch.
+branch_check() {   # $1 = dir, $2 = label
+  local r br def behind
+  r="$(repo_of "$1")" || return 0          # not a git checkout: nothing to check
+  br="$(git -C "$r" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+  def="$(default_branch "$r")"
+  if [ "$br" != "$def" ]; then
+    if [ "$ANY_BRANCH" = 1 ]; then
+      printf 'NOTE: %s is on %s, not %s (--any-branch)\n' "$2" "$br" "$def" >&2
+      note "branch: $br (not $def)"
+    else
+      printf 'FAIL: %s: %s is on %s, not %s. Switch it (git -C "%s" switch %s), or pass --any-branch (and --no-install, for an experiment).\n' \
+        "$2" "$r" "$br" "$def" "$r" "$def" >&2
+      return 1
+    fi
+  fi
+  if [ "$PULL" != 1 ]; then
+    behind="$(git -C "$r" rev-list --count "HEAD..origin/$def" 2>/dev/null || echo 0)"
+    [ "$behind" -gt 0 ] 2>/dev/null && {
+      printf 'NOTE: %s is %s commit(s) behind origin/%s (as of the last fetch) — --pull updates it.\n' "$2" "$behind" "$def" >&2
+      note "behind origin/$def by $behind (not pulled)"
+    }
+  fi
+  return 0
+}
+
+# --status: what is checked out, and when what is installed was built.
+status() {
+  local a dir type code product name rest path r br def behind last f d s
+  local P="$HOME/Library/Audio/Plug-Ins"
+  printf '%-12s %-12s %-7s %-10s %-11s %-11s %-11s\n' ALIAS BRANCH BEHIND COMMIT AU VST3 CLAP
+  for a in "${SELECTED[@]}"; do
+    IFS='|' read -r dir type code product name rest <<<"$(plugin_spec "$a")" || continue
+    path="$(resolve_dir "$SUITE_ROOT" "$dir")" || { printf '%-12s (not found: %s)\n' "$a" "$dir"; continue; }
+    r="$(repo_of "$path")"
+    br="$(git -C "$r" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+    def="$(default_branch "$r")"
+    behind="$(git -C "$r" rev-list --count "HEAD..origin/$def" 2>/dev/null || echo '?')"
+    last="$(git -C "$r" log -1 --format=%cs -- "$path" 2>/dev/null)"
+    [ "$br" = "$def" ] || br="$br!"
+    s=""
+    for f in "Components/$name.component" "VST3/$name.vst3" "CLAP/$name.clap"; do
+      if [ -e "$P/$f" ]; then d="$(stat -f %Sm -t %F "$P/$f" 2>/dev/null || date -r "$P/$f" +%F)"
+        [ -n "$last" ] && [[ "$d" < "$last" ]] && d="$d*"
+      else d="-"; fi
+      s="$s$(printf '%-11s ' "$d")"
+    done
+    printf '%-12s %-12s %-7s %-10s %s\n' "$a" "$br" "$behind" "${last:--}" "$s"
+  done
+  printf '\nBRANCH ending in ! is not the default branch. BEHIND counts from the last fetch.\n'
+  printf 'A date ending in * was built before the repo'"'"'s last commit. Shared code from music-suite\n'
+  printf '(packages/, apps/) can make a build stale too; this does not check that.\n'
   exit 0
 }
 
@@ -295,13 +403,16 @@ build_one() {
     printf 'FAIL: unknown repo alias "%s" — suite-build --list\n' "$alias" >&2
     return 1
   fi
-  local dir type code product prebuild linux
-  IFS='|' read -r dir type code product prebuild linux <<<"$spec"
+  local dir type code product name prebuild linux cmake_extra extra
+  IFS='|' read -r dir type code product name prebuild linux cmake_extra extra <<<"$spec"
+  [ "$cmake_extra" = "-" ] && cmake_extra=""
+  [ "$extra" = "-" ] && extra=""
   local path
   if ! path="$(resolve_dir "$SUITE_ROOT" "$dir")"; then
     # A bare machine is a supported starting point: clone it rather than
-    # reporting homework. --no-clone restores the old behaviour.
-    if [ "$NO_CLONE" != 1 ] && clone_into "$SUITE_ROOT/$dir" "$dir" "--recurse-submodules"; then
+    # reporting homework. --no-clone restores the old behaviour. (Not a
+    # subfolder of a repo: that comes with its repo.)
+    if [ "$NO_CLONE" != 1 ] && [ "${dir#*/}" = "$dir" ] && clone_into "$SUITE_ROOT/$dir" "$dir" "--recurse-submodules"; then
       path="$SUITE_ROOT/$dir"
     else
       printf 'FAIL: %s: not found at %s and not cloned — set SUITE_ROOT, check it out as a sibling, or drop --no-clone\n' "$alias" "$SUITE_ROOT/$dir" >&2
@@ -322,10 +433,29 @@ build_one() {
     # explicitly via `|| exit 1` — never relying on implicit -e propagation.
     set -euo pipefail
     cd "$path" || exit 1
+    repo="$(repo_of "$path")" || repo="$path"
 
-    if [ "$PULL" = 1 ]; then
+    branch_check "$path" "$alias" || exit 1
+    # (music-suite was pulled already, before any plug-in; Cushion's repo is Vane's)
+    if [ "$PULL" = 1 ] && [ "$repo" != "$(repo_of "$MUSIC_SUITE" 2>/dev/null)" ]; then
       printf -- '— pull\n'
-      pull_repo "$path" "$alias" || exit 1
+      pull_repo "$repo" "$alias" || exit 1
+    fi
+
+    # Built by its own script (suite-build.local): pass the options on.
+    if [ "$type" = "script" ]; then
+      sargs=""; [ "$NO_INSTALL" = 1 ] && sargs="--no-install"
+      if [ "$NO_MAC" != 1 ]; then
+        printf -- '— its own build: %s %s\n' "$prebuild" "$sargs"
+        run "$prebuild $sargs" || exit 1
+        note "built by: $prebuild"
+      fi
+      if [ "$IPAD" = 1 ]; then
+        printf -- '— its own build, for the iPad: %s --ios\n' "$prebuild"
+        run "IPAD=\"$IPAD_DEVICE\" $prebuild --ios" || exit 1
+        note "iPad: built and installed by its script"
+      fi
+      exit 0
     fi
 
     if [ "$prebuild" != "-" ]; then
@@ -351,7 +481,7 @@ build_one() {
         exit 1
       fi
       drop_stale_juce_cache build-linux || exit 1
-      run "cmake -B build-linux $INSTALL_ARG" || exit 1
+      run "cmake -B build-linux $INSTALL_ARG $cmake_extra" || exit 1
 
       # The LV2 target's manifest step runs the built plugin headlessly to
       # introspect it; without a display that can crash (Gtk "cannot open
@@ -368,11 +498,13 @@ build_one() {
         targets=()
         IFS=',' read -ra fs <<<"$FORMATS"
         for f in "${fs[@]}"; do
-          t="$(format_target "$product" "$f")" || {
-            printf 'FAIL: unknown format "%s" (Linux builds: lv2, vst3, clap, standalone — no au)\n' "$f" >&2
-            exit 1
-          }
-          targets+=("$t")
+          for base in "$product" $extra; do
+            t="$(format_target "$base" "$f")" || {
+              printf 'FAIL: unknown format "%s" (Linux builds: lv2, vst3, clap, standalone — no au)\n' "$f" >&2
+              exit 1
+            }
+            targets+=("$t")
+          done
         done
         if [ "$DRY_RUN" != 1 ]; then
           buildable=()
@@ -400,8 +532,13 @@ build_one() {
 
     # macOS.
     drop_stale_juce_cache build build-ios || exit 1
-    if [ "$LADDER" = 1 ]; then
+    if [ "$NO_MAC" = 1 ]; then
+      printf -- '— macOS build skipped (--no-mac)\n'
+    elif [ "$LADDER" = 1 ]; then
       printf -- '— full ladder via validate.sh\n'
+      # validate.sh configures with a bare `cmake -B build`; the extra
+      # arguments go into the cache first, where that configure keeps them.
+      [ -n "$cmake_extra" ] && { run "cmake -B build -DCMAKE_BUILD_TYPE=Release $INSTALL_ARG $cmake_extra" || exit 1; }
       # Tee so the rungs it reached can be reported. validate.sh exits on the
       # first failure, so every step it printed before that one passed.
       _lad="$SB_DETAIL/${alias}.ladder"
@@ -420,17 +557,19 @@ build_one() {
       fi
     else
       printf -- '— quick build (add --ladder for the full automatable ladder)\n'
+      run "cmake -B build -DCMAKE_BUILD_TYPE=Release $INSTALL_ARG $cmake_extra" || exit 1
       if [ -n "$FORMATS" ]; then
         targets=()
         IFS=',' read -ra fs <<<"$FORMATS"
         for f in "${fs[@]}"; do
-          t="$(format_target "$product" "$f")" || {
-            printf 'FAIL: unknown format "%s" (macOS: au, auv3, vst3, clap, standalone)\n' "$f" >&2
-            exit 1
-          }
-          targets+=("$t")
+          for base in "$product" $extra; do
+            t="$(format_target "$base" "$f")" || {
+              printf 'FAIL: unknown format "%s" (macOS: au, auv3, vst3, clap, standalone)\n' "$f" >&2
+              exit 1
+            }
+            targets+=("$t")
+          done
         done
-        run "cmake -B build -DCMAKE_BUILD_TYPE=Release $INSTALL_ARG" || exit 1
         if [ "$DRY_RUN" != 1 ]; then
           buildable=()
           while IFS= read -r t; do [ -n "$t" ] && buildable+=("$t"); done < <(filter_targets build "${targets[@]}")
@@ -440,16 +579,46 @@ build_one() {
         run "cmake --build build -j $JOBS --target ${targets[*]}" || exit 1
         note "built: ${targets[*]}"
       else
-        run "cmake -B build -DCMAKE_BUILD_TYPE=Release $INSTALL_ARG" || exit 1
         run "cmake --build build -j $JOBS" || exit 1
         note "built: all targets (AU/VST3/CLAP/Standalone + tools)"
       fi
     fi
 
-    if [ "$IOS" = 1 ] && [ "$LADDER" != 1 ]; then
+    if [ "$IOS" = 1 ] && [ "$LADDER" != 1 ] && [ "$IPAD" != 1 ]; then
       printf -- '— iOS unsigned compile\n'
-      run "cmake -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0" || exit 1
+      run "cmake -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 $cmake_extra" || exit 1
       run "cmake --build build-ios --config Release -- CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO" || exit 1
+    fi
+
+    # The iPad: signed, each Standalone app (it carries the AUv3), installed.
+    if [ "$IPAD" = 1 ]; then
+      team="${IOS_TEAM:-}"
+      if declare -F ios_team_for >/dev/null; then t="$(ios_team_for "$alias")" && [ -n "$t" ] && team="$t"; fi
+      [ -n "$team" ] || { printf 'FAIL: %s: no signing team for the iPad — set IOS_TEAM, or ios_team_for in %s/suite-build.local\n' "$alias" "$SUITE_ROOT" >&2; exit 1; }
+      printf -- '— iPad: signed build (team %s), install on %s\n' "$team" "$IPAD_DEVICE"
+      run "cmake -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 $cmake_extra -DENKERLI_IOS_TEAM_ID=$team -DVANE_IOS_TEAM_ID=$team -DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM=$team -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE=Automatic --no-warn-unused-cli >/dev/null" || exit 1
+      proj="$(ls -td build-ios/*.xcodeproj 2>/dev/null | head -1)"   # (newest: a renamed project leaves its old one)
+      [ -n "$proj" ] || [ "$DRY_RUN" = 1 ] || { printf 'FAIL: %s: no Xcode project in build-ios\n' "$alias" >&2; exit 1; }
+      installed=""
+      for base in "${product// /}" $extra; do
+        log="$path/build-ios/suite-build-${base}.log"   # (kept: the summary points at it)
+        if ! run "xcodebuild -project \"$proj\" -target ${base}_Standalone -configuration Release -sdk iphoneos -allowProvisioningUpdates build > \"$log\" 2>&1"; then
+          grep -E 'error:' "$log" 2>/dev/null | head -5 >&2
+          printf 'FAIL: %s: the iPad build of %s failed (log: %s)\n' "$alias" "$base" "$log" >&2
+          exit 1
+        fi
+        [ "$DRY_RUN" = 1 ] && continue
+        app="$(find "build-ios/${base}_artefacts" -maxdepth 4 -path '*Release*/Standalone/*.app' -prune 2>/dev/null | head -1)"
+        [ -n "$app" ] || { printf 'FAIL: %s: built, but no %s app found under build-ios\n' "$alias" "$base" >&2; exit 1; }
+        out="$(xcrun devicectl device install app --device "$IPAD_DEVICE" "$app" 2>&1)" || {
+          printf '%s\n' "$out" | grep -iE 'error|team|signature|mismatch' | head -4 >&2
+          printf 'FAIL: %s: could not install %s on the iPad (a different signing team than the installed app is the usual cause)\n' "$alias" "$(basename "$app")" >&2
+          exit 1
+        }
+        installed="$installed $(basename "$app" .app)"
+        printf -- '  installed on the iPad: %s\n' "$(basename "$app")"
+      done
+      note "iPad (team $team):${installed:- (dry run)}"
     fi
   )
 }
@@ -562,6 +731,9 @@ monorepo_prep() {
     printf 'NOTE: music-suite not found at %s — skipping the shared-package build.\n      MIDIcurator/ProgGenie bundles would be built against whatever dist/ is there.\n' "$MUSIC_SUITE" >&2
     return 0
   fi
+  # The WebUIs of every plug-in come from this checkout: a branch here goes
+  # into all of them.
+  branch_check "$MUSIC_SUITE" "music-suite" || return 1
   if [ "$PULL" = 1 ]; then
     printf -- '— pulling music-suite\n'
     pull_repo "$MUSIC_SUITE" "music-suite" || return 1
@@ -599,9 +771,18 @@ PULL=0
 NO_CLONE=0
 NO_LINK=0
 NO_INSTALL=0
+IPAD_DEVICE="${IPAD:-}"; IPAD=0
+NO_MAC=0
+ANY_BRANCH=0
+STATUS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --list) list ;;
+    --status) STATUS=1 ;;
+    --ipad) IPAD=1 ;;
+    --ipad=*) IPAD=1; IPAD_DEVICE="${1#--ipad=}" ;;
+    --no-mac) NO_MAC=1 ;;
+    --any-branch) ANY_BRANCH=1 ;;
     --help|-h) usage 0 ;;
     --ladder) LADDER=1 ;;
     --fresh) FRESH=1 ;;
@@ -619,7 +800,27 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+if [ "$STATUS" = 1 ]; then
+  if [ -z "$REPO" ] || [ "$REPO" = all ]; then SELECTED=("${ORDER[@]}"); else IFS=',' read -ra SELECTED <<<"$REPO"; fi
+  status
+fi
 [ -n "$REPO" ] || usage 1
+
+# The iPad to install on: the one given, else the one connected physical iPad.
+if [ "$IPAD" = 1 ] && [ -z "$IPAD_DEVICE" ]; then
+  _dj="$SB_DETAIL/devices.json"
+  xcrun devicectl list devices --json-output "$_dj" >/dev/null 2>&1
+  IPAD_DEVICE="$(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))["result"]["devices"]
+ok = [x for x in d if x.get("hardwareProperties", {}).get("deviceType") == "iPad"
+      and x.get("hardwareProperties", {}).get("reality") == "physical"
+      and x.get("connectionProperties", {}).get("tunnelState") != "unavailable"]
+print(ok[0]["hardwareProperties"]["udid"] if len(ok) == 1 else "")
+' "$_dj" 2>/dev/null)"
+  [ -n "$IPAD_DEVICE" ] || usage_fail "--ipad: no single connected iPad found — pass --ipad=NAME (xcrun devicectl list devices)"
+fi
+[ "$NO_MAC" = 1 ] && [ "$IPAD" != 1 ] && usage_fail "--no-mac builds nothing without --ipad"
 
 bootstrap || exit 1
 [ "$NO_INSTALL" = 1 ] && INSTALL_ARG="-DENKERLI_INSTALL_PLUGINS=OFF"
