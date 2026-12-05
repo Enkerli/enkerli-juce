@@ -362,7 +362,7 @@ branch_check() {   # $1 = dir, $2 = label
 
 # --status: what is checked out, and when what is installed was built.
 status() {
-  local a dir type code product name rest path r br def behind last f d s
+  local a dir type code product name rest path r br def behind last f b d s
   local P="$HOME/Library/Audio/Plug-Ins"
   printf '%-12s %-12s %-7s %-10s %-11s %-11s %-11s\n' ALIAS BRANCH BEHIND COMMIT AU VST3 CLAP
   for a in "${SELECTED[@]}"; do
@@ -376,7 +376,11 @@ status() {
     [ "$br" = "$def" ] || br="$br!"
     s=""
     for f in "Components/$name.component" "VST3/$name.vst3" "CLAP/$name.clap"; do
-      if [ -e "$P/$f" ]; then d="$(stat -f %Sm -t %F "$P/$f" 2>/dev/null || date -r "$P/$f" +%F)"
+      # The binary inside, not the bundle: clap-juce-extensions copies a CLAP
+      # into the bundle already there, so the bundle's own date stays that of
+      # its first install (MIDIcurator.clap showed July in December, current).
+      b="$(ls -t "$P/$f/Contents/MacOS/"* 2>/dev/null | head -1)"; [ -n "$b" ] || b="$P/$f"
+      if [ -e "$P/$f" ]; then d="$(stat -f %Sm -t %F "$b" 2>/dev/null || date -r "$b" +%F)"
         [ -n "$last" ] && [[ "$d" < "$last" ]] && d="$d*"
       else d="-"; fi
       s="$s$(printf '%-11s ' "$d")"

@@ -271,6 +271,15 @@ function(_enkerli_add_plugin target archetype)
         clap_juce_extensions_plugin(TARGET ${target}
             CLAP_ID       "${ARG_BUNDLE_ID}"
             CLAP_FEATURES ${_clap_features})
+        # clap-juce-extensions installs a CLAP by copying into the bundle already
+        # there, which keeps that bundle's date from its first install: the
+        # Finder showed July for CLAPs rebuilt in December. Date it now.
+        if(APPLE AND ENKERLI_INSTALL_PLUGINS)
+            get_target_property(_clap_name ${target} JUCE_PRODUCT_NAME)
+            add_custom_command(TARGET ${target}_CLAP POST_BUILD
+                COMMAND touch "$ENV{HOME}/Library/Audio/Plug-Ins/CLAP/${_clap_name}.clap"
+                VERBATIM)
+        endif()
     endif()
 endfunction()
 
