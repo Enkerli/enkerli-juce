@@ -62,7 +62,9 @@ scan() {
     plat="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" 2>/dev/null)"
     [ "$plat" = "iPhoneOS" ] || continue
     team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
-    when="$(stat -f %m "$app/Info.plist")"
+    # When it was built: its signature, rewritten by every build (Info.plist isn't, when nothing in it changed).
+    sig="$app/_CodeSignature/CodeResources"; [ -f "$sig" ] || sig="$app/Info.plist"
+    when="$(stat -f %m "$sig")"
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$when" "$(date -r "$when" '+%Y-%m-%d %H:%M')" "$id" "${team:-unsigned}" "$(basename "$app" .app)" "$app"
   done
 }
