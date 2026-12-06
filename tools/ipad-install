@@ -13,7 +13,7 @@
 #   ipad-install --device NAME ...      which iPad (xcrun devicectl list devices); default: the one connected
 #   ipad-install --dry-run ...          say what would be installed or kept
 #
-# Where it looks: every build-ios folder under $SUITE_ROOT (the folder holding
+# Where it looks: every build-ios folder (or build-…-ios, as Frankensax's) under $SUITE_ROOT (the folder holding
 # the repos; by default the parent of enkerli-juce), signed for a device
 # (Release-iphoneos, or JUCE's Release/Standalone). When an app is built in
 # more than one place (a worktree, a private build), the newest copy wins;
@@ -54,7 +54,7 @@ scan() {
   if [ -n "$FROM" ]; then
     find "$root" -maxdepth 3 -type d -name '*.app' -not -path '*/PlugIns/*' 2>/dev/null
   else
-    find "$root" -maxdepth 8 -type d -name '*.app' -path '*build-ios*' -not -path '*/PlugIns/*' -not -path '*/node_modules/*' 2>/dev/null \
+    find "$root" -maxdepth 8 -type d -name '*.app' -path '*build*ios*' -not -path '*/PlugIns/*' -not -path '*/node_modules/*' 2>/dev/null \
       | grep -E '/Release-iphoneos/|/Release/Standalone/'
   fi | while IFS= read -r app; do
     [ -d "$app/PlugIns" ] || continue    # the suite's are standalone + AUv3
@@ -62,7 +62,9 @@ scan() {
     plat="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" 2>/dev/null)"
     [ "$plat" = "iPhoneOS" ] || continue
     team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
-    when="$(stat -f %m "$app/Info.plist")"
+    # When it was built: its signature, rewritten by every build (Info.plist isn't, when nothing in it changed).
+    sig="$app/_CodeSignature/CodeResources"; [ -f "$sig" ] || sig="$app/Info.plist"
+    when="$(stat -f %m "$sig")"
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$when" "$(date -r "$when" '+%Y-%m-%d %H:%M')" "$id" "${team:-unsigned}" "$(basename "$app" .app)" "$app"
   done
 }
