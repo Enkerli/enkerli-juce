@@ -1,0 +1,140 @@
+#!/bin/bash
+# ipad-install — put the suite's iPad apps (each a standalone app carrying its
+# AUv3) on an iPad from what is already built: no build, no network, only
+# devicectl and a cable (or the same Wi-Fi). The builds are signed with a
+# year-long profile, so they install for months after they were made.
+#
+#   ipad-install --list                 what's built: app, date, team, where
+#   ipad-install all                    install every app found
+#   ipad-install consort twirl          install those (app name or bundle id, any part, any case)
+#   ipad-install --keep [DIR] [names]   copy them into DIR (default $SUITE_ROOT/ipad-apps), dated,
+#                                       so a cleaned build folder doesn't take them away
+#   ipad-install --from DIR ...         look in DIR instead (a --keep folder), e.g. --from ipad-apps all
+#   ipad-install --device NAME ...      which iPad (xcrun devicectl list devices); default: the one connected
+#   ipad-install --dry-run ...          say what would be installed or kept
+#
+# Where it looks: every build-ios folder under $SUITE_ROOT (the folder holding
+# the repos; by default the parent of enkerli-juce), signed for a device
+# (Release-iphoneos, or JUCE's Release/Standalone). When an app is built in
+# more than one place (a worktree, a private build), the newest copy wins;
+# --list shows the others. Apps signed by a team other than $IPAD_TEAM
+# (default B2623T4238; set IPAD_TEAM= to allow any) are listed, never installed:
+# the iPad refuses an update from another team, and an old free-team build
+# would only fail.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SUITE_ROOT="${SUITE_ROOT:-$(cd "$HERE/../.." && pwd)}"
+IPAD_TEAM="${IPAD_TEAM-B2623T4238}"
+
+die() { printf 'ipad-install: %s\n' "$*" >&2; exit 1; }
+
+LIST=0 KEEP=0 DRY=0 FROM="" DEVICE="" KEEP_DIR="" NAMES=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list) LIST=1 ;;
+    --keep) KEEP=1; if [ $# -gt 1 ] && [ "${2#-}" = "$2" ] && { [ -d "$2" ] || [ "${2#*/}" != "$2" ]; }; then KEEP_DIR="$2"; shift; fi ;;
+    --from) [ $# -gt 1 ] || die "--from needs a folder"; FROM="$2"; shift ;;
+    --device) [ $# -gt 1 ] || die "--device needs a name"; DEVICE="$2"; shift ;;
+    --device=*) DEVICE="${1#--device=}" ;;
+    --dry-run) DRY=1 ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $1 (--help)" ;;
+    *) NAMES+=("$1") ;;
+  esac
+  shift
+done
+[ -n "$KEEP_DIR" ] || KEEP_DIR="$SUITE_ROOT/ipad-apps"
+[ "$LIST" = 1 ] || [ "${#NAMES[@]}" -gt 0 ] || die "name the apps, or all (--list shows them; --help)"
+
+# ── Find the apps ─────────────────────────────────────────────────────────────
+# One line per copy: epoch<TAB>date<TAB>bundle id<TAB>team<TAB>name<TAB>path
+scan() {
+  local root="$1"
+  if [ -n "$FROM" ]; then
+    find "$root" -maxdepth 3 -type d -name '*.app' -not -path '*/PlugIns/*' 2>/dev/null
+  else
+    find "$root" -maxdepth 8 -type d -name '*.app' -path '*build-ios*' -not -path '*/PlugIns/*' -not -path '*/node_modules/*' 2>/dev/null \
+      | grep -E '/Release-iphoneos/|/Release/Standalone/'
+  fi | while IFS= read -r app; do
+    [ -d "$app/PlugIns" ] || continue    # the suite's are standalone + AUv3
+    id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist" 2>/dev/null)" || continue
+    plat="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" 2>/dev/null)"
+    [ "$plat" = "iPhoneOS" ] || continue
+    team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+    when="$(stat -f %m "$app/Info.plist")"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$when" "$(date -r "$when" '+%Y-%m-%d %H:%M')" "$id" "${team:-unsigned}" "$(basename "$app" .app)" "$app"
+  done
+}
+
+ALL="$(scan "${FROM:-$SUITE_ROOT}" | sort -t $'\t' -k3,3 -k1,1nr)"
+[ -n "$ALL" ] || die "no iPad apps found under ${FROM:-$SUITE_ROOT}"
+# The newest copy of each bundle id.
+NEWEST="$(printf '%s\n' "$ALL" | awk -F'\t' '!seen[$3]++')"
+
+if [ "$LIST" = 1 ]; then
+  printf '%s\n' "$NEWEST" | sort -t $'\t' -k5,5f | while IFS=$'\t' read -r _ d id team name path; do
+    flag=""; [ -n "$IPAD_TEAM" ] && [ "$team" != "$IPAD_TEAM" ] && flag="  (team $team: won't install)"
+    printf '%-20s %s  %-30s %s%s\n' "$name" "$d" "$id" "${path#"$SUITE_ROOT"/}" "$flag"
+    printf '%s\n' "$ALL" | awk -F'\t' -v id="$id" -v p="$path" '$3 == id && $6 != p' | while IFS=$'\t' read -r _ d2 _ t2 _ p2; do
+      printf '%-20s %s  %-30s %s  (older, team %s)\n' "" "$d2" "" "${p2#"$SUITE_ROOT"/}" "$t2"
+    done
+  done
+  [ "${#NAMES[@]}" -gt 0 ] || exit 0
+fi
+
+# ── Pick ──────────────────────────────────────────────────────────────────────
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+PICKED=""
+for want in "${NAMES[@]}"; do
+  if [ "$(lower "$want")" = all ]; then PICKED="$NEWEST"; break; fi
+  m="$(printf '%s\n' "$NEWEST" | awk -F'\t' -v w="$(lower "$want")" 'index(tolower($5), w) || index(tolower($3), w)')"
+  [ -n "$m" ] || die "no app matches \"$want\" (--list)"
+  PICKED="$PICKED${PICKED:+$'\n'}$m"
+done
+PICKED="$(printf '%s\n' "$PICKED" | awk -F'\t' '!seen[$3]++')"
+
+# ── Keep ──────────────────────────────────────────────────────────────────────
+if [ "$KEEP" = 1 ]; then
+  [ "$DRY" = 1 ] || mkdir -p "$KEEP_DIR" || die "can't make $KEEP_DIR"
+  printf '%s\n' "$PICKED" | while IFS=$'\t' read -r when d id team name path; do
+    dest="$KEEP_DIR/$name $(date -r "$when" '+%Y-%m-%d')"
+    if [ "$DRY" = 1 ]; then printf 'would keep  %s → %s\n' "$name" "${dest#"$SUITE_ROOT"/}"; continue; fi
+    rm -rf "$dest" && mkdir -p "$dest" && ditto "$path" "$dest/$(basename "$path")" \
+      && printf 'kept  %-20s %s\n' "$name" "${dest#"$SUITE_ROOT"/}" || printf 'FAILED to keep %s\n' "$name" >&2
+  done
+  exit 0
+fi
+
+# ── Install ───────────────────────────────────────────────────────────────────
+if [ -z "$DEVICE" ]; then
+  dj="$(mktemp)"
+  xcrun devicectl list devices --json-output "$dj" >/dev/null 2>&1
+  DEVICE="$(/usr/bin/python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))["result"]["devices"]
+ok = [x["deviceProperties"]["name"] for x in d
+      if x.get("hardwareProperties", {}).get("deviceType") == "iPad"
+      and x.get("hardwareProperties", {}).get("reality") == "physical"
+      and x.get("connectionProperties", {}).get("tunnelState") == "connected"]
+print(ok[0] if len(ok) == 1 else "")' "$dj" 2>/dev/null)"
+  rm -f "$dj"
+  [ -n "$DEVICE" ] || die "no single connected iPad: plug it in and unlock it, or pass --device NAME (xcrun devicectl list devices)"
+fi
+
+ok=0 failed=0
+while IFS=$'\t' read -r _ d id team name path; do
+  if [ -n "$IPAD_TEAM" ] && [ "$team" != "$IPAD_TEAM" ]; then
+    printf 'skipped    %-20s signed by %s, not %s\n' "$name" "$team" "$IPAD_TEAM"; failed=$((failed + 1)); continue
+  fi
+  if [ "$DRY" = 1 ]; then printf 'would install %-20s (%s) on %s\n' "$name" "$d" "$DEVICE"; continue; fi
+  if out="$(xcrun devicectl device install app --device "$DEVICE" "$path" 2>&1)"; then
+    printf 'installed  %-20s (built %s)\n' "$name" "$d"; ok=$((ok + 1))
+  else
+    printf 'FAILED     %-20s %s\n' "$name" "$(printf '%s\n' "$out" | grep -iE 'error' | head -1)"; failed=$((failed + 1))
+  fi
+done <<EOF
+$PICKED
+EOF
+[ "$DRY" = 1 ] || printf '%d installed on %s, %d not\n' "$ok" "$DEVICE" "$failed"
+[ "$failed" = 0 ]
