@@ -1,0 +1,177 @@
+#!/bin/bash
+# mac-install — put the suite's Mac plug-ins (AU, VST3, CLAP) and standalone
+# apps where Logic, Bitwig and Finder find them, from what is already built:
+# no build, no network. The Mac half of ipad-install.
+#
+#   mac-install --list                  what's built, per alias, and what's installed
+#   mac-install all                     install everything that is newer than what's installed
+#   mac-install consort-next vane       install those (suite-build aliases)
+#   mac-install --plugins-only ...      AU/VST3/CLAP only, no apps
+#   mac-install --apps-only ...         standalone apps only
+#   mac-install --apps-dir DIR ...      where apps go (default ~/Applications)
+#   mac-install --force ...             install even when the build is older than what's installed
+#   mac-install --any-branch ...        install from a repo that is off its default branch
+#   mac-install --dry-run ...           say what would be installed
+#
+# Where it looks: only each suite-build alias's own build folder
+# ($SUITE_ROOT/<dir>/build/*_artefacts/Release/{AU,VST3,CLAP,Standalone} for
+# JUCE, <dir>/build-mac for DPF), never the worktrees and experiments beside
+# it, so a branch or private build can't land in Logic by being newest.
+# suite-build.local may define mac_build_dirs_for ALIAS (folders under
+# SUITE_ROOT, one per line) for plug-ins built elsewhere by their own script.
+#
+# Plug-ins go to ~/Library/Audio/Plug-Ins/{Components,VST3,CLAP}. A repo off
+# its default branch is refused, as in suite-build: its build would replace
+# what your DAW loads. A build older than the installed copy is skipped (the
+# installed one came from somewhere newer), unless --force. After an AU
+# changes, macOS's AU cache is reset; Logic still needs a restart to see it.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SUITE_ROOT="${SUITE_ROOT:-$(cd "$HERE/../.." && pwd)}"
+PLUG="$HOME/Library/Audio/Plug-Ins"
+
+die() { printf 'mac-install: %s\n' "$*" >&2; exit 1; }
+
+LIST=0 DRY=0 FORCE=0 ANY=0 PLUGINS=1 APPS=1 APPS_DIR="$HOME/Applications" NAMES=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list) LIST=1 ;;
+    --dry-run) DRY=1 ;;
+    --force) FORCE=1 ;;
+    --any-branch) ANY=1 ;;
+    --plugins-only) APPS=0 ;;
+    --apps-only) PLUGINS=0 ;;
+    --apps-dir) [ $# -gt 1 ] || die "--apps-dir needs a folder"; APPS_DIR="$2"; shift ;;
+    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $1 (--help)" ;;
+    *) NAMES+=("$1") ;;
+  esac
+  shift
+done
+[ "$LIST" = 1 ] || [ "${#NAMES[@]}" -gt 0 ] || die "name the aliases, or all (--list shows them; --help)"
+
+[ -f "$SUITE_ROOT/suite-build.local" ] && . "$SUITE_ROOT/suite-build.local"
+
+# alias<TAB>dir, from suite-build's manifest (one source of truth).
+MANIFEST="$("$HERE/suite-build" --list 2>/dev/null | awk 'NR > 1 && NF >= 2 { print $1 "\t" $2 }')"
+[ -n "$MANIFEST" ] || die "suite-build --list gave nothing"
+
+resolve_dir() {   # dir under SUITE_ROOT, tolerant of case at the top level
+  local top="${1%%/*}" rest="" hit
+  [ "$top" != "$1" ] && rest="/${1#*/}"
+  [ -d "$SUITE_ROOT/$1" ] && { printf '%s\n' "$SUITE_ROOT/$1"; return 0; }
+  hit="$(find "$SUITE_ROOT" -maxdepth 1 -iname "$top" -type d | head -1)"
+  [ -n "$hit" ] && [ -d "$hit$rest" ] && { printf '%s\n' "$hit$rest"; return 0; }
+  return 1
+}
+
+# Folders holding an alias's Mac builds.
+build_dirs() {   # $1 alias, $2 its dir (resolved)
+  if declare -F mac_build_dirs_for >/dev/null && mac_build_dirs_for "$1" >/dev/null 2>&1; then
+    mac_build_dirs_for "$1" | while IFS= read -r d; do [ -n "$d" ] && printf '%s\n' "$SUITE_ROOT/$d"; done
+  else
+    printf '%s\n' "$2/build" "$2/build-mac"
+  fi
+}
+
+# One line per built bundle: kind<TAB>epoch<TAB>path. kind: au vst3 clap app.
+bundles() {
+  local d
+  while IFS= read -r d; do
+    [ -d "$d" ] || continue
+    { find "$d" -mindepth 4 -maxdepth 4 -path '*_artefacts/Release/*' \( -name '*.component' -o -name '*.vst3' -o -name '*.clap' -o -name '*.app' \) 2>/dev/null
+      find "$d" -mindepth 1 -maxdepth 1 \( -name '*.component' -o -name '*.vst3' -o -name '*.clap' -o -name '*.app' \) 2>/dev/null
+    } | sort -u
+  done | while IFS= read -r b; do
+    case "$b" in
+      *.component) k=au ;; *.vst3) k=vst3 ;; *.clap) k=clap ;; *.app) k=app ;; *) continue ;;
+    esac
+    # iPad builds live in build-ios; anything here signed for iPhoneOS is not ours to install.
+    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$b/Contents/Info.plist" 2>/dev/null)" = iPhoneOS ] && continue
+    printf '%s\t%s\t%s\n' "$k" "$(stamp "$b")" "$b"
+  done
+}
+
+# When a bundle was built: its newest binary (a CLAP's bundle date stays that of its first install).
+stamp() {
+  local f
+  f="$(ls -t "$1/Contents/MacOS/"* 2>/dev/null | head -1)"
+  [ -n "$f" ] || f="$1"
+  stat -f %m "$f" 2>/dev/null || echo 0
+}
+
+dest_for() {   # kind, bundle path
+  case "$1" in
+    au) printf '%s\n' "$PLUG/Components/$(basename "$2")" ;;
+    vst3) printf '%s\n' "$PLUG/VST3/$(basename "$2")" ;;
+    clap) printf '%s\n' "$PLUG/CLAP/$(basename "$2")" ;;
+    app) printf '%s\n' "$APPS_DIR/$(basename "$2")" ;;
+  esac
+}
+
+fmt() { [ "$1" -gt 0 ] 2>/dev/null && date -r "$1" '+%Y-%m-%d %H:%M' || printf '%-16s' -; }
+
+branch_ok() {   # $1 resolved dir; prints "branch" or "branch!" (off default)
+  local r br def
+  r="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || { printf 'no-git'; return 0; }
+  br="$(git -C "$r" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+  def="$(git -C "$r" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)"; def="${def#origin/}"; def="${def:-main}"
+  [ "$br" = "$def" ] && printf '%s' "$br" || printf '%s!' "$br"
+}
+
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+SEL=()
+if [ "$LIST" = 1 ] && [ "${#NAMES[@]}" = 0 ]; then
+  while IFS=$'\t' read -r a _; do SEL+=("$a"); done <<<"$MANIFEST"
+else
+  for n in "${NAMES[@]}"; do
+    if [ "$(lower "$n")" = all ]; then SEL=(); while IFS=$'\t' read -r a _; do SEL+=("$a"); done <<<"$MANIFEST"; break; fi
+    printf '%s\n' "$MANIFEST" | awk -F'\t' -v a="$(lower "$n")" '$1 == a { f = 1 } END { exit !f }' || die "no alias \"$n\" (suite-build --list)"
+    SEL+=("$(lower "$n")")
+  done
+fi
+
+ok=0 skipped=0 failed=0 au_changed=0
+for a in "${SEL[@]}"; do
+  dir="$(printf '%s\n' "$MANIFEST" | awk -F'\t' -v a="$a" '$1 == a { print $2 }')"
+  path="$(resolve_dir "$dir")" || { printf '%-13s (not found: %s)\n' "$a" "$dir"; continue; }
+  br="$(branch_ok "$path")"
+  found="$(build_dirs "$a" "$path" | bundles)"
+  if [ -z "$found" ]; then printf '%-13s %-12s nothing built\n' "$a" "$br"; continue; fi
+  while IFS=$'\t' read -r k when b; do
+    [ "$k" = app ] && [ "$APPS" = 0 ] && continue
+    [ "$k" != app ] && [ "$PLUGINS" = 0 ] && continue
+    dest="$(dest_for "$k" "$b")"
+    inst=0; [ -e "$dest" ] && inst="$(stamp "$dest")"
+    if [ ! -e "$dest" ]; then state="not installed"
+    elif diff -rq "$b/Contents/MacOS" "$dest/Contents/MacOS" >/dev/null 2>&1; then state="installed"
+    elif [ "$when" -gt "$inst" ]; then state="newer build"
+    else state="older build"; fi
+    if [ "$LIST" = 1 ]; then
+      printf '%-13s %-12s %-5s %-28s built %s  installed %s  %s\n' "$a" "$br" "$k" "$(basename "$b")" "$(fmt "$when")" "$(fmt "$inst")" "$state"
+      continue
+    fi
+    label="$(printf '%-13s %-5s %s' "$a" "$k" "$(basename "$b")")"
+    case "$state" in
+      installed) printf 'up to date %s\n' "$label"; continue ;;
+      "older build") [ "$FORCE" = 1 ] || { printf 'skipped    %s  (the installed copy is newer: --force)\n' "$label"; skipped=$((skipped + 1)); continue; } ;;
+    esac
+    if [ "${br%!}" != "$br" ] && [ "$ANY" = 0 ]; then
+      printf 'skipped    %s  (%s is on %s, not its default branch: --any-branch)\n' "$label" "$dir" "${br%!}"; skipped=$((skipped + 1)); continue
+    fi
+    if [ "$DRY" = 1 ]; then printf 'would install %s → %s\n' "$label" "$dest"; continue; fi
+    mkdir -p "$(dirname "$dest")" && rm -rf "$dest" && ditto "$b" "$dest" \
+      && { printf 'installed  %s  (built %s)\n' "$label" "$(fmt "$when")"; ok=$((ok + 1)); [ "$k" = au ] && au_changed=1; } \
+      || { printf 'FAILED     %s\n' "$label" >&2; failed=$((failed + 1)); }
+  done <<<"$found"
+done
+
+[ "$LIST" = 1 ] && { printf '\nA branch ending in ! is not the repo'"'"'s default branch. "installed": the same binary.\n'; exit 0; }
+if [ "$au_changed" = 1 ] && [ "$DRY" = 0 ]; then
+  killall -9 AudioComponentRegistrar 2>/dev/null || true
+  printf 'AU cache reset: restart Logic to load the new AUs.\n'
+fi
+[ "$DRY" = 1 ] || printf '%d installed, %d skipped, %d failed\n' "$ok" "$skipped" "$failed"
+[ "$failed" = 0 ]

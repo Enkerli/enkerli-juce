@@ -13,7 +13,7 @@
 #   suite-build --status [repo[,repo...]]
 #
 # <repo> is a manifest alias below (midicurator, proggenie, pitchfold, vane,
-# cushion, serpe, drawnqurve, workspace, rnd, flue, consort, twirl — `--list`, plus
+# cushion, serpe, drawnqurve, workspace, rnd, flue, consort, consort-next, twirl — `--list`, plus
 # any from suite-build.local, below), a COMMA-separated list of aliases (e.g.
 # `drawnqurve,serpe,proggenie` — no spaces), or "all". A list of 2+ aliases
 # gets the same keep-going-and-summarize behavior as "all", just scoped to
@@ -117,7 +117,11 @@
 # A manifest line whose type is "script" runs its prebuild field as the build,
 # in its dir, with --no-install, and --ios (for --ipad), passed on; for --ipad
 # also IPAD (the device) and IOS_TEAM (the signing team, as for the others).
-# Twirl (twirl-dpf, a DPF plug-in) is one: its apple/build.sh uses clap-wrapper.
+# Twirl (twirl-dpf) and Consort Next (music-suite/plugins/consort-dpf), DPF
+# plug-ins, are two: their apple/build.sh use clap-wrapper.
+#
+# tools/mac-install installs what is built here (plug-ins and standalone apps)
+# without building; tools/ipad-install does the same for the iPad.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -213,10 +217,11 @@ plugin_spec() {
     flue)        printf '%s\n' "Flue|aumi|Flue|Flue|Flue|node WebUI/build.mjs ${MUSIC_SUITE}|0|-|-" ;;
     consort)     printf '%s\n' "music-suite/plugins/arranger|aumi|Arrg|Consort|Consort|node WebUI/build.mjs ${MUSIC_SUITE}/apps/arranger|1|-|-" ;;
     twirl)       printf '%s\n' "twirl-dpf|script|Twrl|Twirl|Twirl|MUSIC_SUITE=\"${MUSIC_SUITE}\" bash apple/build.sh|0|-|-" ;;
+    consort-next) printf '%s\n' "music-suite/plugins/consort-dpf|script|Arrn|Consort Next|Consort Next|node ../arranger/WebUI/build.mjs ${MUSIC_SUITE}/apps/arranger && bash apple/build.sh|0|-|-" ;;
     *) declare -F local_plugin_spec >/dev/null && local_plugin_spec "$1" || return 1 ;;
   esac
 }
-ORDER=(midicurator proggenie pitchfold vane cushion serpe drawnqurve workspace rnd flue consort twirl)
+ORDER=(midicurator proggenie pitchfold vane cushion serpe drawnqurve workspace rnd flue consort consort-next twirl)
 LOCAL_ORDER=()
 if [ -f "$SUITE_ROOT/suite-build.local" ]; then
   # shellcheck source=/dev/null
