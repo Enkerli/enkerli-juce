@@ -5,7 +5,7 @@
 #
 #   mac-install --list                  what's built, per alias, and what's installed
 #   mac-install all                     install everything that is newer than what's installed
-#   mac-install consort-next vane       install those (suite-build aliases)
+#   mac-install consort vane            install those (suite-build aliases)
 #   mac-install --plugins-only ...      AU/VST3/CLAP only, no apps
 #   mac-install --apps-only ...         standalone apps only
 #   mac-install --apps-dir DIR ...      where apps go (default ~/Applications)
