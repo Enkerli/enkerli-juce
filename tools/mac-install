@@ -163,7 +163,7 @@ for a in "${SEL[@]}"; do
     fi
     if [ "$DRY" = 1 ]; then printf 'would install %s → %s\n' "$label" "$dest"; continue; fi
     mkdir -p "$(dirname "$dest")" && rm -rf "$dest" && ditto "$b" "$dest" \
-      && { printf 'installed  %s  (built %s)\n' "$label" "$(fmt "$when")"; ok=$((ok + 1)); [ "$k" = au ] && au_changed=1; } \
+      && { printf 'installed  %s  (built %s)\n' "$label" "$(fmt "$when")"; ok=$((ok + 1)); [ "$k" != au ] || au_changed=1; } \
       || { printf 'FAILED     %s\n' "$label" >&2; failed=$((failed + 1)); }
   done <<<"$found"
 done
