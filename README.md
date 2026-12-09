@@ -10,7 +10,7 @@ them continuously with a pathfinder plugin.
 
 | Piece | Purpose |
 |---|---|
-| [`cmake/EnkerliPlugin.cmake`](cmake/EnkerliPlugin.cmake) | The two plugin archetypes as one-call CMake functions: `enkerli_add_midi_effect_plugin` (aumi, like DrawnQurve/Serpe) and `enkerli_add_instrument_plugin` (aumu, like Vane). Platform splits (macOS/iOS/Linux), the Logic plist trap, iOS orientation/background/signing flags, JUCE resolution (installed → local → FetchContent 8.0.13) — all encoded with comments explaining each scar. |
+| [`cmake/EnkerliPlugin.cmake`](cmake/EnkerliPlugin.cmake) | The two plugin archetypes as one-call CMake functions: `enkerli_add_midi_effect_plugin` (aumi, like DrawnQurve/Serpe) and `enkerli_add_instrument_plugin` (aumu, like Vane). Platform splits (macOS/iOS/Linux), the Logic plist trap, iOS orientation/background/signing flags, JUCE resolution (installed → local → FetchContent 9.0.7) — all encoded with comments explaining each scar. |
 | [`src/EnkerliWebView.h`](src/EnkerliWebView.h) | `BridgedWebView`: WebView UI served from BinaryData with the suite's JS↔C++ event contract (the Vane pattern: `emitEvent` / `emitEventIfBrowserIsVisible`). |
 | [`src/MidiClipScheduler.h`](src/MidiClipScheduler.h) | Host-synced, lock-free playback of beat-positioned MIDI clips for aumi plugins: follows the host transport (tempo, loops, relocations flush hung notes), free-runs without one. |
 | [`web/enkerli-bridge.js`](web/enkerli-bridge.js) | The JS side: one UI codebase across JUCE WebView / Chromium WebMIDI / WebKit no-MIDI (progressive enhancement per the suite's F7 decision). |

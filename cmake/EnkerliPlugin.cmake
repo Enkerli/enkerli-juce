@@ -43,11 +43,11 @@ macro(enkerli_resolve_juce)
             if(EXISTS "${JUCE_PATH}/CMakeLists.txt")
                 add_subdirectory("${JUCE_PATH}" "${CMAKE_BINARY_DIR}/JUCE")
             else()
-                message(STATUS "JUCE not found locally — fetching juce-framework/JUCE 8.0.13")
+                message(STATUS "JUCE not found locally — fetching juce-framework/JUCE 9.0.7")
                 include(FetchContent)
                 FetchContent_Declare(JUCE
                     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-                    GIT_TAG 8.0.13
+                    GIT_TAG 9.0.7
                     GIT_SHALLOW TRUE)
                 FetchContent_MakeAvailable(JUCE)
             endif()
@@ -259,8 +259,7 @@ function(_enkerli_add_plugin target archetype)
         JUCE_WEB_BROWSER=1
         JUCE_USE_WIN_WEBVIEW2=1
         JUCE_USE_CURL=0
-        JUCE_VST3_CAN_REPLACE_VST2=0
-        JUCE_DISPLAY_SPLASH_SCREEN=0)
+        JUCE_VST3_CAN_REPLACE_VST2=0)   # (JUCE 9 has no splash screen: no JUCE_DISPLAY_SPLASH_SCREEN)
 
     # ── CLAP (macOS / Linux / Windows) — a <target>_CLAP target building the
     #    .clap, sharing the same sources/definitions as the JUCE plugin above.
