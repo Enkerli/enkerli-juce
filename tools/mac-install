@@ -1,11 +1,15 @@
 #!/bin/bash
 # mac-install — put the suite's Mac plug-ins (AU, VST3, CLAP) and standalone
-# apps where Logic, Bitwig and Finder find them, from what is already built:
-# no build, no network. The Mac half of ipad-install.
+# apps where Logic, Bitwig and Finder find them, from what is built. By
+# default no build and no network; --build and --pull get the latest first.
+# The Mac half of ipad-install.
 #
-#   mac-install --list                  what's built, per alias, and what's installed
+#   mac-install --list                  what's built, per alias, what's installed, and stale builds
 #   mac-install all                     install everything that is newer than what's installed
 #   mac-install consort vane            install those (suite-build aliases)
+#   mac-install --build consort         rebuild what is older than its source (suite-build), then install
+#   mac-install --pull consort          update the checkout from origin, rebuild if needed, then install
+#   mac-install --retire                move installed retired bundles (Consort Next…) out of Plug-Ins
 #   mac-install --plugins-only ...      AU/VST3/CLAP only, no apps
 #   mac-install --apps-only ...         standalone apps only
 #   mac-install --apps-dir DIR ...      where apps go (default ~/Applications)
@@ -25,7 +29,23 @@
 # what your DAW loads. A build older than the installed copy is skipped (the
 # installed one came from somewhere newer), unless --force. After an AU
 # changes, macOS's AU cache is reset; Logic still needs a restart to see it.
+#
+# Stale builds: a build older than the last commit in its source folder is
+# "stale" (--list says so, an install warns), and a checkout behind origin
+# (as of the last fetch) is noted. --build runs `suite-build ALIAS
+# --no-install` for each stale or unbuilt alias, then installs; --pull adds
+# suite-build's --pull (fetch and fast-forward first), so the newest version
+# on origin is the one installed.
+#
+# Retired bundles: names a plug-in no longer ships under (RETIRED below, plus
+# RETIRED_BUNDLES from suite-build.local) are never installed, even when an
+# old build folder still holds them; --retire moves installed copies to
+# "~/Library/Audio/Plug-Ins (retired)/DATE NAME", as by hand before.
 set -uo pipefail
+
+# Bundle names (without extension) the suite no longer ships: Consort Next
+# took the Consort identity on 2026-12-07 (enkerli-juce #8).
+RETIRED=("Consort Next")
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUITE_ROOT="${SUITE_ROOT:-$(cd "$HERE/../.." && pwd)}"
@@ -33,25 +53,52 @@ PLUG="$HOME/Library/Audio/Plug-Ins"
 
 die() { printf 'mac-install: %s\n' "$*" >&2; exit 1; }
 
-LIST=0 DRY=0 FORCE=0 ANY=0 PLUGINS=1 APPS=1 APPS_DIR="$HOME/Applications" NAMES=()
+LIST=0 DRY=0 FORCE=0 ANY=0 PLUGINS=1 APPS=1 APPS_DIR="$HOME/Applications" NAMES=() BUILD=0 PULL=0 RETIRE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --list) LIST=1 ;;
     --dry-run) DRY=1 ;;
     --force) FORCE=1 ;;
     --any-branch) ANY=1 ;;
+    --build) BUILD=1 ;;
+    --pull) PULL=1; BUILD=1 ;;
+    --retire) RETIRE=1 ;;
     --plugins-only) APPS=0 ;;
     --apps-only) PLUGINS=0 ;;
     --apps-dir) [ $# -gt 1 ] || die "--apps-dir needs a folder"; APPS_DIR="$2"; shift ;;
-    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1 (--help)" ;;
     *) NAMES+=("$1") ;;
   esac
   shift
 done
-[ "$LIST" = 1 ] || [ "${#NAMES[@]}" -gt 0 ] || die "name the aliases, or all (--list shows them; --help)"
+[ "$LIST" = 1 ] || [ "$RETIRE" = 1 ] || [ "${#NAMES[@]}" -gt 0 ] || die "name the aliases, or all (--list shows them; --help)"
 
 [ -f "$SUITE_ROOT/suite-build.local" ] && . "$SUITE_ROOT/suite-build.local"
+[ -n "${RETIRED_BUNDLES+x}" ] && RETIRED+=("${RETIRED_BUNDLES[@]}")
+
+is_retired() {   # bundle path or name
+  local n r
+  n="$(basename "$1")"; n="${n%.*}"
+  for r in "${RETIRED[@]}"; do [ "$n" = "$r" ] && return 0; done
+  return 1
+}
+
+# --retire: installed copies of retired bundles go to a dated folder beside Plug-Ins.
+if [ "$RETIRE" = 1 ]; then
+  moved=0 dest_root="$HOME/Library/Audio/Plug-Ins (retired)"
+  for r in "${RETIRED[@]}"; do
+    for b in "$PLUG/Components/$r.component" "$PLUG/VST3/$r.vst3" "$PLUG/CLAP/$r.clap" "$APPS_DIR/$r.app"; do
+      [ -e "$b" ] || continue
+      to="$dest_root/$(date '+%Y-%m-%d') $(basename "$(dirname "$b")")/$(basename "$b")"
+      if [ "$DRY" = 1 ]; then printf 'would retire %s → %s\n' "$b" "$to"; continue; fi
+      mkdir -p "$(dirname "$to")" && rm -rf "$to" && mv "$b" "$to" && { printf 'retired    %s → %s\n' "$b" "$to"; moved=$((moved + 1)); }
+    done
+  done
+  [ "$moved" -gt 0 ] && [ "$DRY" = 0 ] && { killall -9 AudioComponentRegistrar 2>/dev/null || true; printf 'AU cache reset: restart Logic.\n'; }
+  [ "$moved" = 0 ] && [ "$DRY" = 0 ] && printf 'No retired bundle installed.\n'
+  [ "${#NAMES[@]}" -gt 0 ] || [ "$LIST" = 1 ] || exit 0
+fi
 
 # alias<TAB>dir, from suite-build's manifest (one source of truth).
 MANIFEST="$("$HERE/suite-build" --list 2>/dev/null | awk 'NR > 1 && NF >= 2 { print $1 "\t" $2 }')"
@@ -122,6 +169,29 @@ branch_ok() {   # $1 resolved dir; prints "branch" or "branch!" (off default)
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
+# When the alias's source last changed: the newest commit touching its folder, by its author date and
+# merges left out (a merge made after the branch was built is not a change of source). 0 outside git.
+source_stamp() { git -C "$1" log -1 --no-merges --format=%at -- . 2>/dev/null || echo 0; }
+
+# How far the checkout is behind origin's default branch, as of the last fetch.
+behind_origin() {
+  local r def
+  r="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || { echo 0; return 0; }
+  def="$(git -C "$r" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)"; def="${def#origin/}"; def="${def:-main}"
+  git -C "$r" rev-list --count "HEAD..origin/$def" 2>/dev/null || echo 0
+}
+
+# The newest built bundle's stamp among found lines (kind<TAB>epoch<TAB>path), retired ones left out.
+newest_built() {
+  local n=0 k w b
+  while IFS=$'\t' read -r k w b; do
+    [ -n "${b:-}" ] || continue
+    is_retired "$b" && continue
+    [ "$w" -gt "$n" ] && n="$w"
+  done
+  echo "$n"
+}
+
 SEL=()
 if [ "$LIST" = 1 ] && [ "${#NAMES[@]}" = 0 ]; then
   while IFS=$'\t' read -r a _; do SEL+=("$a"); done <<<"$MANIFEST"
@@ -139,13 +209,35 @@ for a in "${SEL[@]}"; do
   path="$(resolve_dir "$dir")" || { printf '%-13s (not found: %s)\n' "$a" "$dir"; continue; }
   br="$(branch_ok "$path")"
   found="$(build_dirs "$a" "$path" | bundles)"
-  if [ -z "$found" ]; then printf '%-13s %-12s nothing built\n' "$a" "$br"; continue; fi
+  src="$(source_stamp "$path")"; src="${src:-0}"
+  built="$(printf '%s\n' "$found" | newest_built)"
+  behind="$(behind_origin "$path")"; behind="${behind:-0}"
+  # --build / --pull: get the latest built first (suite-build, without its own install: this script installs).
+  if [ "$BUILD" = 1 ] && [ "$LIST" = 0 ] && { [ "$PULL" = 1 ] || [ "$built" -lt "$src" ] || [ "$built" = 0 ]; }; then
+    sargs=(--no-install); [ "$PULL" = 1 ] && sargs+=(--pull); [ "$ANY" = 1 ] && sargs+=(--any-branch)
+    if [ "$DRY" = 1 ]; then printf 'would build %s: suite-build %s %s\n' "$a" "$a" "${sargs[*]}"
+    else
+      printf -- '— building %s (suite-build %s %s)\n' "$a" "$a" "${sargs[*]}"
+      "$HERE/suite-build" "$a" "${sargs[@]}" || { printf 'FAILED     %s: the build failed; nothing installed for it\n' "$a" >&2; failed=$((failed + 1)); continue; }
+      br="$(branch_ok "$path")"; found="$(build_dirs "$a" "$path" | bundles)"
+      src="$(source_stamp "$path")"; src="${src:-0}"; built="$(printf '%s\n' "$found" | newest_built)"
+      behind="$(behind_origin "$path")"; behind="${behind:-0}"
+    fi
+  fi
+  if [ -z "$found" ]; then printf '%-13s %-12s nothing built%s\n' "$a" "$br" "$([ "$BUILD" = 0 ] && echo ' (--build)')"; continue; fi
+  stale=0; [ "$built" -gt 0 ] && [ "$built" -lt "$src" ] && stale=1
+  if [ "$LIST" = 1 ] || [ "$DRY" = 1 ] || [ "$BUILD" = 0 ]; then
+    [ "$built" = 0 ] && printf '%-13s %-12s NOTE: only retired bundles are built here: nothing current (--build)\n' "$a" "$br"
+    [ "$stale" = 1 ] && printf '%-13s %-12s NOTE: built %s, before the last commit to its source (%s): may be stale (--build)\n' "$a" "$br" "$(fmt "$built")" "$(fmt "$src")"
+    [ "$behind" -gt 0 ] 2>/dev/null && printf '%-13s %-12s NOTE: the checkout is %s commit(s) behind origin (--pull)\n' "$a" "$br" "$behind"
+  fi
   while IFS=$'\t' read -r k when b; do
     [ "$k" = app ] && [ "$APPS" = 0 ] && continue
     [ "$k" != app ] && [ "$PLUGINS" = 0 ] && continue
     dest="$(dest_for "$k" "$b")"
     inst=0; [ -e "$dest" ] && inst="$(stamp "$dest")"
-    if [ ! -e "$dest" ]; then state="not installed"
+    if is_retired "$b"; then state="retired$([ -e "$dest" ] && echo ', still installed (--retire)')"
+    elif [ ! -e "$dest" ]; then state="not installed"
     elif diff -rq "$b/Contents/MacOS" "$dest/Contents/MacOS" >/dev/null 2>&1; then state="installed"
     elif [ "$when" -gt "$inst" ]; then state="newer build"
     else state="older build"; fi
@@ -155,7 +247,8 @@ for a in "${SEL[@]}"; do
     fi
     label="$(printf '%-13s %-5s %s' "$a" "$k" "$(basename "$b")")"
     case "$state" in
-      installed) printf 'up to date %s\n' "$label"; continue ;;
+      retired*) printf 'skipped    %s  (retired: never installed%s)\n' "$label" "$([ -e "$dest" ] && echo '; --retire moves the installed copy aside')"; continue ;;
+      installed) printf 'up to date %s%s\n' "$label" "$([ "$stale" = 1 ] && echo '  (but the build is stale: --build)')"; continue ;;
       "older build") [ "$FORCE" = 1 ] || { printf 'skipped    %s  (the installed copy is newer: --force)\n' "$label"; skipped=$((skipped + 1)); continue; } ;;
     esac
     if [ "${br%!}" != "$br" ] && [ "$ANY" = 0 ]; then
@@ -168,7 +261,7 @@ for a in "${SEL[@]}"; do
   done <<<"$found"
 done
 
-[ "$LIST" = 1 ] && { printf '\nA branch ending in ! is not the repo'"'"'s default branch. "installed": the same binary.\n'; exit 0; }
+[ "$LIST" = 1 ] && { printf '\nA branch ending in ! is not the repo'"'"'s default branch. "installed": the same binary.\n"stale": built before the last commit to its source (a squash merge of what was built counts too; --build); "retired": never installed (--retire).\n'; exit 0; }
 if [ "$au_changed" = 1 ] && [ "$DRY" = 0 ]; then
   killall -9 AudioComponentRegistrar 2>/dev/null || true
   printf 'AU cache reset: restart Logic to load the new AUs.\n'
