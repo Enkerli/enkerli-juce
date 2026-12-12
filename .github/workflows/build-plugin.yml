@@ -261,3 +261,34 @@ jobs:
             plugin/build/**/*_artefacts/**/*.appex
             plugin/build/**/*_artefacts/**/*.exe
             plugin/build/**/*_artefacts/**/Standalone/*
+
+      # The artifact above is fine for a release job that unpacks it on Linux
+      # and fixes modes, but a Mac that downloads it gets bundles whose
+      # executable bits upload-artifact has stripped: the .app will not launch
+      # and the plugins will not load until someone runs chmod. Zipping each
+      # bundle with ditto first keeps modes, symlinks and the ad-hoc signature,
+      # so this second artifact unpacks straight into ~/Library/Audio/Plug-Ins
+      # or ~/Applications. The first artifact is left as it was, because
+      # release jobs (rnd-companion's) read its layout.
+      - name: Zip Mac bundles
+        if: ${{ !matrix.linux && !matrix.windows && !matrix.ios }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p mac-bundles
+          find plugin/build -path '*_artefacts/*' \
+            \( -name '*.component' -o -name '*.vst3' -o -name '*.clap' -o -name '*.app' \) \
+            -prune -print | while IFS= read -r b; do
+              echo "== $b"
+              ditto -c -k --keepParent "$b" "mac-bundles/$(basename "$b").zip"
+            done
+          ls -l mac-bundles
+
+      - name: Upload Mac bundles
+        if: ${{ !matrix.linux && !matrix.windows && !matrix.ios }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.repository.name }}-macOS-bundles
+          if-no-files-found: warn
+          retention-days: 14
+          path: mac-bundles/*.zip
