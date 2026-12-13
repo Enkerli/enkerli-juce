@@ -26,6 +26,11 @@ set(ENKERLI_IOS_TEAM_ID "P8W7XXJN6C" CACHE STRING "Apple Developer Team ID for i
 # -DENKERLI_APP_GROUP= (empty) builds without it, each app keeping its own folder.
 set(ENKERLI_APP_GROUP "group.com.enkerli.mtilt" CACHE STRING "App Group the suite's iPad apps share (empty: none)")
 
+# The suite's iCloud folder (music-suite docs/LIBRARY_SPEC.md §8): the
+# container's id and enkerli_suite_icloud_app(), in a file of their own so Vane
+# can carry a copy.
+include("${CMAKE_CURRENT_LIST_DIR}/SuiteICloud.cmake")
+
 # Installing a desktop build copies it into the user plug-in folders, which are
 # SHARED — so building an experimental branch silently replaces the plugin your
 # DAW loads, with nothing to say which build it is (2026-07-27: a branch build
@@ -274,6 +279,16 @@ function(_enkerli_add_plugin target archetype)
     # withResourceProvider isn't a member without it). No-op off Windows.
     if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND ENKERLI_APP_GROUP)
         target_compile_definitions(${target} PUBLIC ENKERLI_APP_GROUP="${ENKERLI_APP_GROUP}")
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND ENKERLI_ICLOUD_CONTAINER)
+        target_compile_definitions(${target} PUBLIC ENKERLI_ICLOUD_CONTAINER="${ENKERLI_ICLOUD_CONTAINER}")
+        enkerli_suite_icloud_app(${target}_Standalone)
+    endif()
+    # The iCloud code (SuiteLibraryCloud.mm, music-suite packages/library/native),
+    # from the plugin's own copy in Source/: it does nothing off the iPad.
+    if(APPLE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source/SuiteLibraryCloud.mm")
+        target_sources(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source/SuiteLibraryCloud.mm")
+        set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/Source/SuiteLibraryCloud.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     endif()
     target_compile_definitions(${target} PUBLIC
         JUCE_WEB_BROWSER=1
