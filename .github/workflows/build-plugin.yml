@@ -7,17 +7,18 @@
 #
 # It builds every version the archetype emits — macOS AU/VST3/CLAP, Windows
 # VST3/CLAP, Linux LV2/CLAP (+ Standalone everywhere), and an unsigned iOS
-# AUv3/Standalone compile — proving the whole matrix builds. The WebUI source
-# lives in the music-suite monorepo, checked out as a sibling and its deps
-# installed (esbuild bundles it during the CMake build). JUCE is fetched (or a
-# vendored copy is used); enkerli-juce is the one submodule.
+# AUv3/Standalone compile — proving the whole matrix builds. Windows builds on
+# the default branch and tags only, unless the caller asks (windows input).
+# The WebUI source lives in the music-suite monorepo, checked out as a sibling
+# and its deps installed (esbuild bundles it during the CMake build). JUCE is
+# fetched (or a vendored copy is used); enkerli-juce is the one submodule.
 name: build-plugin
 
 on:
   workflow_call:
     inputs:
       music-suite-ref:
-        description: Branch/ref of Enkerli/music-suite to source the WebUI from.
+        description: Branch/ref of Enkerli/mtilt-suite to source the WebUI from.
         type: string
         default: main
       prebuild:
@@ -39,6 +40,17 @@ on:
           its rung; this covers the two platforms nothing else touches.
         type: boolean
         default: false
+      windows:
+        description: >-
+          When to build the Windows leg: "main" (the default) builds it on the
+          default branch and on tags, which is where the Windows installers
+          (tools/ci-builds reads main) and tagged releases take their builds
+          from, and skips it on other branches and pull requests, where it was
+          the slowest leg (MSBuild ignores ccache, so every run was cold).
+          "always" builds it everywhere, "never" nowhere. pluginval: true also
+          builds it, since its Windows rung needs the build.
+        type: string
+        default: main
       ios:
         description: >-
           Build the unsigned iOS leg. Default true, which is the historical
@@ -55,8 +67,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Built from an expression so the iOS leg can be dropped entirely rather
-        # than started and skipped: a matrix `exclude` cannot read an input, and
+        # Built from an expression so the Windows and iOS legs can be dropped
+        # entirely (see the windows and ios inputs) rather than started and
+        # skipped: a matrix `exclude` cannot read an input, and
         # an `if` on the job still spins up the runner.
         #
         # iOS shares the macOS runner; ios=true switches to the Xcode generator
@@ -76,9 +89,13 @@ jobs:
         # not existing. Building against the older glibc costs nothing and drops
         # the floor to 2.35.
         include: >-
-          ${{ fromJSON(inputs.ios
-            && '[{"os":"macos-latest","name":"macOS"},{"os":"ubuntu-22.04","name":"Linux","linux":true},{"os":"windows-latest","name":"Windows","windows":true},{"os":"macos-latest","name":"iOS","ios":true}]'
-            || '[{"os":"macos-latest","name":"macOS"},{"os":"ubuntu-22.04","name":"Linux","linux":true},{"os":"windows-latest","name":"Windows","windows":true}]') }}
+          ${{ fromJSON(format('[{0}{1}{2}]',
+            '{"os":"macos-latest","name":"macOS"},{"os":"ubuntu-22.04","name":"Linux","linux":true}',
+            (inputs.windows != 'never' && (inputs.windows == 'always' || inputs.pluginval
+              || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+              || startsWith(github.ref, 'refs/tags/')))
+              && ',{"os":"windows-latest","name":"Windows","windows":true}' || '',
+            inputs.ios && ',{"os":"macos-latest","name":"iOS","ios":true}' || '')) }}
     steps:
       - name: Checkout plugin
         uses: actions/checkout@v4
@@ -91,7 +108,7 @@ jobs:
       - name: Checkout music-suite (WebUI source)
         uses: actions/checkout@v4
         with:
-          repository: Enkerli/music-suite
+          repository: Enkerli/mtilt-suite
           ref: ${{ inputs.music-suite-ref }}
           path: music-suite
 
@@ -132,15 +149,36 @@ jobs:
 
       # Compiler cache. macOS and Linux both configure with the Makefile
       # generator (juceaide + the plugin build), which honours the compiler
-      # launcher — install ccache on every desktop leg so the launcher resolves
-      # (Windows' MSBuild ignores the launcher, but ccache must still exist or
-      # the flag hits "command not found"). The iOS leg uses the Xcode generator
-      # and sets no launcher.
+      # launcher. Windows' MSBuild ignores the launcher, but ccache must still
+      # exist or the flag hits "command not found". The iOS leg uses the Xcode
+      # generator, which has no launcher: it reaches ccache through wrapper
+      # compilers set as Xcode's CC/CXX (next step).
       - name: ccache
-        if: ${{ !matrix.ios }}
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ${{ github.event.repository.name }}-${{ matrix.name }}
+
+      # Xcode calls whatever CC/CXX name, so these wrappers hand each compile to
+      # ccache with Xcode's real clang. The sloppiness list is what Xcode builds
+      # need for any hits at all (index store, modules, PCH, file times); the
+      # base dir makes the cache survive the runner's checkout path.
+      - name: ccache wrappers for Xcode (iOS)
+        if: matrix.ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/ccache-xcode"; mkdir -p "$dir"
+          for t in clang clang++; do
+            cat > "$dir/$t" <<EOF
+          #!/bin/sh
+          export CCACHE_SLOPPINESS=clang_index_store,file_stat_matches,include_file_ctime,include_file_mtime,ivfsoverlay,modules,pch_defines,system_headers,time_macros
+          export CCACHE_BASEDIR="$GITHUB_WORKSPACE"
+          exec ccache "$(xcrun -f $t)" "\$@"
+          EOF
+            chmod +x "$dir/$t"
+          done
+          cat "$dir/clang++"
+          echo "CCACHE_XCODE=$dir" >> "$GITHUB_ENV"
 
       - name: Prebuild
         if: inputs.prebuild != ''
@@ -162,6 +200,11 @@ jobs:
         run: >-
           cmake -B build -G Xcode
           -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
+          "-DCMAKE_XCODE_ATTRIBUTE_CC=$CCACHE_XCODE/clang"
+          "-DCMAKE_XCODE_ATTRIBUTE_CXX=$CCACHE_XCODE/clang++"
+          "-DCMAKE_XCODE_ATTRIBUTE_LD=$(xcrun -f clang)"
+          "-DCMAKE_XCODE_ATTRIBUTE_LDPLUSPLUS=$(xcrun -f clang++)"
+          -DCMAKE_XCODE_ATTRIBUTE_COMPILER_INDEX_STORE_ENABLE=NO
           ${{ inputs.cmake-args }}
 
       # ── Build ──

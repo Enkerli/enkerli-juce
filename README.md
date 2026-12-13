@@ -1,6 +1,6 @@
 # enkerli-juce
 
-The shared C++/CMake foundation for the Enkerli music suite's plugins
+The shared C++/CMake foundation for the MTILT Suite's plugins
 (Vane · Serpe · DrawnQurve · PitchFold · the Progression Studio plugin).
 JUCE projects break on **settings**, not code — this repo encodes the
 known-good settings once, with the reasons kept next to them, and proves
@@ -37,6 +37,61 @@ target_link_libraries(MyPlugin PRIVATE
 Consume as a git submodule from plugin repos (per the suite plan).
 iOS signing: `-DENKERLI_IOS_TEAM_ID=XXXXXXXXXX`.
 
+## Installers
+
+CI wraps the newest build of every suite piece into installers, one for the
+whole MTILT Suite and one per piece (Flue, Consort, Vane FX…):
+
+| Platform | Workflow | What you get |
+|---|---|---|
+| Mac | Installers (Mac), [`suite-pkg.yml`](.github/workflows/suite-pkg.yml) | A `.pkg` signed with Developer ID and notarized: AU, VST3, CLAP and apps, chosen on Installer's Customize screen. Artifacts `<piece>-mac-pkg`, the suite's `mtilt-suite-mac-pkg`. |
+| Linux | Installers (Linux, Windows), [`installers-linux-windows.yml`](.github/workflows/installers-linux-windows.yml) | A `.deb` and a `.tar.gz` with `install.sh` (for your account by default, `--system` for everyone, `--uninstall`). Artifacts `<piece>-linux`. |
+| Windows | the same workflow | An unsigned `setup.exe` (Windows warns until it is signed). Artifacts `<piece>-windows`. |
+
+Both workflows run when their tools change on main, or by hand:
+`gh workflow run suite-pkg.yml -R Enkerli/enkerli-juce`. The tools behind
+them ([`ci-builds`](tools/ci-builds), [`make-pkg`](tools/make-pkg),
+[`make-linux`](tools/make-linux), [`make-windows`](tools/make-windows)) each
+explain themselves with `--help`.
+
+### Installing on a Mac: `pkg-install`
+
+[`tools/pkg-install`](tools/pkg-install) picks Mac installers from the
+newest successful run and installs them. It needs [`gh`](https://cli.github.com),
+signed in. To get it:
+
+```bash
+mkdir -p ~/bin
+gh api repos/Enkerli/enkerli-juce/contents/tools/pkg-install \
+  -H 'Accept: application/vnd.github.raw' > ~/bin/pkg-install
+chmod +x ~/bin/pkg-install
+```
+
+Then:
+
+```bash
+~/bin/pkg-install                    # numbered list; type numbers or names
+~/bin/pkg-install flue "vane fx"     # those two, no questions
+~/bin/pkg-install suite              # the whole MTILT Suite
+~/bin/pkg-install --list             # what the newest run has
+~/bin/pkg-install --terminal flue    # install with sudo, no Installer window
+```
+
+It downloads into a temporary folder and removes it afterwards, so Installer
+never asks for access to Downloads. Packages are notarized, so nothing needs
+its quarantine flag cleared. For plug-ins you built yourself, use
+[`mac-install`](tools/mac-install) instead.
+
+### Other platforms
+
+```bash
+run=$(gh run list -R Enkerli/enkerli-juce -w "Installers (Linux, Windows)" -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
+gh run download "$run" -R Enkerli/enkerli-juce -n flue-linux -D flue-linux       # or mtilt-suite-linux
+sudo apt install ./flue-linux/*.deb                                                # or: tar xzf … && ./install.sh
+```
+
+On Windows, download `<piece>-windows` the same way and run the `setup.exe`.
+
 ## Verify the foundation
 
 ```bash
@@ -52,7 +107,7 @@ CC0-1.0.
 
 ## Suite handoff
 
-This repo is part of the Enkerli music suite. For the whole-suite picture —
+This repo is part of the MTILT Suite. For the whole-suite picture —
 repo map, conventions (leftmost-LSB bit order, structural spelling),
 build/validation ladders, and open queues — start at the suite handoff:
-<https://github.com/Enkerli/music-suite/blob/main/HANDOFF.md>.
+<https://github.com/Enkerli/mtilt-suite/blob/main/HANDOFF.md>.

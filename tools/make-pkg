@@ -1,7 +1,8 @@
 #!/bin/bash
 # make-pkg — wrap the suite's Mac bundles (AU, VST3, CLAP, apps) into one
-# installer package, "Enkerli Suite.pkg", whose Customize screen lists each
-# piece with its formats underneath, all ticked by default.
+# installer package, "MTILT Suite.pkg", whose Customize screen lists each
+# piece with its formats underneath, all ticked by default. With --only, the
+# same for one piece (or a few): "Flue.pkg" holds Flue's formats alone.
 #
 #   make-pkg DIR...                       unsigned package from the bundles found in DIR...
 #   make-pkg --app-identity "Developer ID Application: …" \
@@ -13,7 +14,10 @@
 #                                         the same with an App Store Connect API key (CI)
 #
 # Other options:
-#   -o, --output FILE      default: dist/Enkerli Suite.pkg
+#   --only NAME            only the bundles of that piece ("Vane FX"); repeat for more
+#   --title NAME           the installer's title; default MTILT Suite, or the
+#                          piece's name with a single --only
+#   -o, --output FILE      default: dist/<title>.pkg
 #   --version X            default: today, as YYYY.MM.DD
 #   --keychain PATH        keychain holding the identities (CI)
 #   --dry-run              list what would go in, build nothing
@@ -46,11 +50,13 @@ ID_PREFIX="com.enkerli.suite"
 die() { printf 'make-pkg: %s\n' "$*" >&2; exit 1; }
 say() { printf '== %s\n' "$*"; }
 
-OUT="dist/Enkerli Suite.pkg" VERSION="$(date +%Y.%m.%d)" APP_ID="" INST_ID="" KEYCHAIN=""
-NOTARY_PROFILE="" NOTARY_KEY="" NOTARY_KEY_ID="" NOTARY_ISSUER="" DRY=0 DIRS=()
+OUT="" TITLE="" VERSION="$(date +%Y.%m.%d)" APP_ID="" INST_ID="" KEYCHAIN=""
+NOTARY_PROFILE="" NOTARY_KEY="" NOTARY_KEY_ID="" NOTARY_ISSUER="" DRY=0 DIRS=() ONLY=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -o|--output) OUT="$2"; shift ;;
+    --title) TITLE="$2"; shift ;;
+    --only) ONLY+=("$2"); shift ;;
     --version) VERSION="$2"; shift ;;
     --app-identity) APP_ID="$2"; shift ;;
     --installer-identity) INST_ID="$2"; shift ;;
@@ -67,6 +73,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ ${#DIRS[@]} -gt 0 ] || die "name at least one folder of bundles (see --help)"
+if [ -z "$TITLE" ]; then
+  if [ ${#ONLY[@]} -eq 1 ]; then TITLE="${ONLY[0]}"; else TITLE="MTILT Suite"; fi
+fi
+[ -n "$OUT" ] || OUT="dist/$TITLE.pkg"
 NOTARIZE=0
 if [ -n "$NOTARY_PROFILE" ] || [ -n "$NOTARY_KEY" ]; then
   NOTARIZE=1
@@ -94,10 +104,14 @@ done | while IFS= read -r b; do
     *.component) fmt=au rank=1 ;; *.vst3) fmt=vst3 rank=2 ;; *.clap) fmt=clap rank=3 ;; *.app) fmt=app rank=4 ;;
   esac
   skip=0; for r in "${RETIRED[@]}"; do if [ "$piece" = "$r" ]; then skip=1; fi; done
+  if [ ${#ONLY[@]} -gt 0 ]; then
+    hit=0; for o in "${ONLY[@]}"; do if [ "$piece" = "$o" ]; then hit=1; fi; done
+    [ "$hit" = 1 ] || skip=1
+  fi
   if [ "$skip" = 0 ]; then printf '%s\t%s\t%s\t%s\n' "$piece" "$rank" "$fmt" "$b"; fi
 done | sort -t "$(printf '\t')" -k1,1f -k2,2n | cut -f1,3- > "$LIST"
 
-[ -s "$LIST" ] || die "no .component, .vst3, .clap or .app found in ${DIRS[*]}"
+[ -s "$LIST" ] || die "no .component, .vst3, .clap or .app found in ${DIRS[*]}${ONLY[0]:+ for ${ONLY[*]}}"
 # Two copies of the same bundle (one folder holding two builds) would fight
 # over one install path: keep the first, say so.
 DUPES="$(cut -f1,2 "$LIST" | uniq -d)"
@@ -106,7 +120,7 @@ if [ -n "$DUPES" ]; then
   awk -F'\t' '!seen[$1 FS $2]++' "$LIST" > "$LIST.u" && mv "$LIST.u" "$LIST"
 fi
 
-say "Version $VERSION, $(wc -l < "$LIST" | tr -d ' ') bundles:"
+say "$TITLE $VERSION, $(wc -l < "$LIST" | tr -d ' ') bundles:"
 awk -F'\t' '{printf "   %-24s %-5s %s\n", $1, $2, $3}' "$LIST"
 [ "$DRY" = 1 ] && exit 0
 
@@ -176,8 +190,9 @@ done < "$LIST"
 # ── The installer: a choice per piece, a sub-choice per format ────────────
 if [ "$ARCHS_ALL" = 1 ]; then ARCHS="x86_64,arm64"; else ARCHS="arm64"; fi
 fmt_title() { case "$1" in au) echo "Audio Unit (Logic, GarageBand, MainStage)" ;; vst3) echo "VST3" ;; clap) echo "CLAP" ;; app) echo "App" ;; esac; }
+EX="$(head -1 "$WORK/made" | cut -f1)" EXS="$(head -1 "$WORK/made" | cut -f3)"
 cat > "$WORK/resources/readme.txt" <<TXT
-Enkerli Suite $VERSION
+$TITLE $VERSION
 
 Plug-ins go to /Library/Audio/Plug-Ins (Components, VST3, CLAP) and apps to
 /Applications, for every account on this Mac. Customize lets you leave out
@@ -185,16 +200,16 @@ pieces or formats. Restart Logic, or rescan in your host, to see changes.
 
 $([ "$ARCHS" = arm64 ] && echo "These builds are for Apple Silicon Macs only.")
 
-To remove a piece later, in Terminal (Vane as the example):
+To remove a piece later, in Terminal ($EX as the example):
   pkgutil --pkgs | grep $ID_PREFIX
-  sudo rm -rf "/Library/Audio/Plug-Ins/Components/Vane.component" \\
-              "/Library/Audio/Plug-Ins/VST3/Vane.vst3" \\
-              "/Library/Audio/Plug-Ins/CLAP/Vane.clap" "/Applications/Vane.app"
-  for p in \$(pkgutil --pkgs | grep '$ID_PREFIX.vane\.'); do sudo pkgutil --forget "\$p"; done
+  sudo rm -rf "/Library/Audio/Plug-Ins/Components/$EX.component" \\
+              "/Library/Audio/Plug-Ins/VST3/$EX.vst3" \\
+              "/Library/Audio/Plug-Ins/CLAP/$EX.clap" "/Applications/$EX.app"
+  for p in \$(pkgutil --pkgs | grep '$ID_PREFIX.$EXS\.'); do sudo pkgutil --forget "\$p"; done
 TXT
 {
   printf '<?xml version="1.0" encoding="utf-8"?>\n<installer-gui-script minSpecVersion="2">\n'
-  printf '  <title>Enkerli Suite</title>\n'
+  printf '  <title>%s</title>\n' "$(xml "$TITLE")"
   printf '  <options customize="always" require-scripts="false" hostArchitectures="%s"/>\n' "$ARCHS"
   printf '  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>\n'
   printf '  <allowed-os-versions><os-version min="11.0"/></allowed-os-versions>\n'

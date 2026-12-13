@@ -1,0 +1,116 @@
+#!/bin/bash
+# pkg-install — pick MTILT Suite installers from CI and install them on this
+# Mac: the whole suite, or one piece or several (Flue, Consort, Vane FX…).
+# It takes the newest successful "Installers (Mac)" run on main, so nothing
+# is built here; mac-install is the one for what you built yourself.
+#
+#   pkg-install                     list what's there and ask which to install
+#   pkg-install flue consort        those, no questions ("vane fx" or vane-fx,
+#                                   any case; "suite" for the whole suite)
+#   pkg-install --list              list what's there and stop
+#   pkg-install --terminal flue     install without the Installer window
+#                                   (sudo installer, asks for your password;
+#                                   no Customize screen: every format goes in)
+#   pkg-install --keep flue         keep the .pkg in ~/Library/Caches/pkg-install
+#   pkg-install --run ID flue       take that run instead of the newest
+#
+# Why no "Installer would like to access files in your Downloads folder":
+# macOS asks that whenever Installer opens a package from Downloads (or
+# Desktop, Documents). This script downloads into a temporary folder, which
+# macOS doesn't guard, and removes it afterwards, so the question never comes.
+#
+# Needs: gh, signed in (gh auth status). Several picks open one Installer
+# window after another; each waits until you close the one before.
+set -euo pipefail
+
+REPO="Enkerli/enkerli-juce"
+WORKFLOW="Installers (Mac)"
+die() { printf 'pkg-install: %s\n' "$*" >&2; exit 1; }
+norm() {   # "Vane FX", vane_fx, vane-fx-mac-pkg -> vane-fx ; suite -> mtilt-suite
+  local s
+  s="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//;s/-mac-pkg$//')"
+  case "$s" in suite|mtilt|all|everything) s="mtilt-suite" ;; esac
+  printf '%s' "$s"
+}
+
+LIST=0 TERMINAL=0 KEEP=0 RUN="" WANT=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list) LIST=1 ;;
+    --terminal) TERMINAL=1 ;;
+    --keep) KEEP=1 ;;
+    --run) RUN="${2:-}"; shift ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $1 (see --help)" ;;
+    *) WANT+=("$1") ;;
+  esac
+  shift
+done
+command -v gh >/dev/null || die "needs gh (brew install gh, then gh auth login)"
+
+if [ -z "$RUN" ]; then
+  RUN="$(gh run list -R "$REPO" -w "$WORKFLOW" -b main -s success -L 1 --json databaseId -q '.[0].databaseId')"
+  [ -n "$RUN" ] || die "no successful \"$WORKFLOW\" run on main"
+fi
+WHEN="$(gh run view "$RUN" -R "$REPO" --json createdAt -q .createdAt | cut -c1-10)"
+
+# What the run kept: the suite first, then the pieces A to Z.
+NAMES="$(gh api "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" \
+  --jq '.artifacts[] | select(.expired | not) | .name | select(endswith("-mac-pkg"))' \
+  | sed 's/-mac-pkg$//' | sort | awk '$0=="mtilt-suite"{print; next} {rest=rest $0 "\n"} END{printf "%s", rest}')"
+[ -n "$NAMES" ] || die "run $RUN keeps no installers (they last 30 days); a new run brings them back: gh workflow run suite-pkg.yml -R $REPO"
+COUNT="$(printf '%s\n' "$NAMES" | wc -l | tr -d ' ')"
+
+show() {
+  printf 'Installers from run %s (%s):\n' "$RUN" "$WHEN"
+  printf '%s\n' "$NAMES" | awk '{ printf "  %2d  %s\n", NR, ($0=="mtilt-suite" ? "mtilt-suite  (the whole suite)" : $0) }'
+}
+if [ "$LIST" = 1 ]; then show; exit 0; fi
+
+# Interactive pick: numbers or names, several at once.
+if [ ${#WANT[@]} -eq 0 ]; then
+  show
+  printf 'Which? Numbers or names, separated by spaces (Enter to stop): '
+  read -r line || true
+  [ -n "$line" ] || exit 0
+  for w in $line; do
+    if printf '%s' "$w" | grep -Eq '^[0-9]+$'; then
+      [ "$w" -ge 1 ] && [ "$w" -le "$COUNT" ] || die "no number $w in the list"
+      WANT+=("$(printf '%s\n' "$NAMES" | sed -n "${w}p")")
+    else
+      WANT+=("$w")
+    fi
+  done
+fi
+
+# Check every name before downloading anything.
+PICK=()
+for w in "${WANT[@]}"; do
+  n="$(norm "$w")"
+  printf '%s\n' "$NAMES" | grep -qxF -- "$n" || die "no installer called \"$w\" (pkg-install --list shows them)"
+  case " ${PICK[*]-} " in *" $n "*) ;; *) PICK+=("$n") ;; esac
+done
+
+if [ "$KEEP" = 1 ]; then
+  DIR="$HOME/Library/Caches/pkg-install"; mkdir -p "$DIR"
+else
+  DIR="$(mktemp -d "${TMPDIR:-/tmp}/pkg-install.XXXXXX")"
+  trap 'rm -rf "$DIR"' EXIT
+fi
+
+for n in "${PICK[@]}"; do
+  rm -rf "$DIR/$n"
+  printf '== %s: downloading\n' "$n"
+  gh run download "$RUN" -R "$REPO" -n "$n-mac-pkg" -D "$DIR/$n"
+  pkg="$(find "$DIR/$n" -maxdepth 1 -name '*.pkg' | head -1)"
+  [ -n "$pkg" ] || die "no .pkg inside $n-mac-pkg"
+  if [ "$TERMINAL" = 1 ]; then
+    printf '== %s: installing (your password, for sudo)\n' "$(basename "$pkg")"
+    sudo installer -pkg "$pkg" -target /
+  else
+    printf '== %s: opening Installer; close it when done to go on\n' "$(basename "$pkg")"
+    open -W "$pkg"
+  fi
+done
+[ "$KEEP" = 1 ] && printf 'Kept in %s\n' "$DIR"
+printf 'Done. Logic needs a restart to see a new or changed Audio Unit.\n'
