@@ -17,7 +17,7 @@ on:
   workflow_call:
     inputs:
       music-suite-ref:
-        description: Branch/ref of Enkerli/music-suite to source the WebUI from.
+        description: Branch/ref of Enkerli/mtilt-suite to source the WebUI from.
         type: string
         default: main
       prebuild:
@@ -91,7 +91,7 @@ jobs:
       - name: Checkout music-suite (WebUI source)
         uses: actions/checkout@v4
         with:
-          repository: Enkerli/music-suite
+          repository: Enkerli/mtilt-suite
           ref: ${{ inputs.music-suite-ref }}
           path: music-suite
 

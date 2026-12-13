@@ -22,9 +22,9 @@
 # the exact GitHub casing (Vane, PitchFold, DrawnQurve) isn't what's on disk
 # — override the whole sibling root with `export SUITE_ROOT=/path/to/parent`.
 #
-# music-suite is looked up separately, as `MUSIC_SUITE` (default
-# `$SUITE_ROOT/music-suite`; override with `export MUSIC_SUITE=/path/to/
-# music-suite`) — only consulted for midicurator/proggenie's WebUI-regen
+# The suite checkout (repo Enkerli/mtilt-suite) is looked up separately, as
+# `MTILT_SUITE` or `MUSIC_SUITE` (default `$SUITE_ROOT/mtilt-suite`, else
+# `$SUITE_ROOT/music-suite`; override with `export MTILT_SUITE=/path/to/it`) — only consulted for midicurator/proggenie's WebUI-regen
 # prebuild step. The OTHER five repos (pitchfold, vane, serpe, drawnqurve,
 # workspace) find music-suite themselves at CMake time, independent of this
 # script — see BUILD.md §4 in music-suite for their sibling/nested/
@@ -134,12 +134,18 @@ SUITE_ROOT="${SUITE_ROOT:-$(cd "$JUCE_REPO/.." && pwd)}" # parent of enkerli-juc
 # (the default), or repos NESTED inside the music-suite checkout — in which
 # case SUITE_ROOT already IS music-suite and "$SUITE_ROOT/music-suite" would
 # not exist. Detect that rather than failing with a confusing "not found".
-if [ -z "${MUSIC_SUITE:-}" ]; then
-  if [ -f "$SUITE_ROOT/music-suite/package.json" ]; then MUSIC_SUITE="$SUITE_ROOT/music-suite"
+# The repo is Enkerli/mtilt-suite since its rename from music-suite; a local
+# checkout may carry either name. MTILT_SUITE wins over MUSIC_SUITE, and both
+# are exported with the same value so every repo's probe finds it.
+MUSIC_SUITE="${MTILT_SUITE:-${MUSIC_SUITE:-}}"
+if [ -z "$MUSIC_SUITE" ]; then
+  if [ -f "$SUITE_ROOT/mtilt-suite/package.json" ]; then MUSIC_SUITE="$SUITE_ROOT/mtilt-suite"
+  elif [ -f "$SUITE_ROOT/music-suite/package.json" ]; then MUSIC_SUITE="$SUITE_ROOT/music-suite"
   elif [ -f "$SUITE_ROOT/package.json" ] && [ -d "$SUITE_ROOT/apps" ]; then MUSIC_SUITE="$SUITE_ROOT"
-  else MUSIC_SUITE="$SUITE_ROOT/music-suite"; fi   # keep the old path for the error message
+  else MUSIC_SUITE="$SUITE_ROOT/music-suite"; fi   # where a fresh clone goes: the folder name every repo knows
 fi
-export MUSIC_SUITE                                 # the five CMake-side repos probe this too
+MTILT_SUITE="$MUSIC_SUITE"
+export MUSIC_SUITE MTILT_SUITE                     # the CMake-side repos probe these too
 # One shared local JUCE for all seven repos (2026-07-21). Resolve it the same
 # way the CMake side does — shared checkout, then the macOS install — instead
 # of exporting a path that may not exist: an unset-but-exported JUCE_PATH still
@@ -245,6 +251,11 @@ fi
 # nothing and returns 1 if neither exists — callers do their own reporting.
 resolve_dir() {
   local root="$1" dir="$2"
+  # Pieces that live inside the suite checkout (music-suite/plugins/…) are
+  # found under $MUSIC_SUITE, whatever that folder is called locally.
+  case "$dir" in music-suite/*)
+    if [ -d "$MUSIC_SUITE/${dir#music-suite/}" ]; then printf '%s\n' "$MUSIC_SUITE/${dir#music-suite/}"; return 0; fi ;;
+  esac
   if [ -d "$root/$dir" ]; then printf '%s\n' "$root/$dir"; return 0; fi
   local found
   found="$(find "$root" -maxdepth 1 -iname "$dir" -type d 2>/dev/null | head -1)"
@@ -484,7 +495,7 @@ build_one() {
 
     if [ "$prebuild" != "-" ]; then
       if [ ! -d "$MUSIC_SUITE" ]; then
-        printf 'FAIL: %s: music-suite not found at %s — set MUSIC_SUITE, or check it out as a sibling named "music-suite"\n' "$alias" "$MUSIC_SUITE" >&2
+        printf 'FAIL: %s: the MTILT Suite checkout was not found at %s — set MTILT_SUITE, or check it out as a sibling named "mtilt-suite" or "music-suite"\n' "$alias" "$MUSIC_SUITE" >&2
         exit 1
       fi
       printf -- '— WebUI regen (committed bundle: %s)\n' "$product"
@@ -696,7 +707,7 @@ clone_into() {   # $1 = destination dir, $2 = repo name, $3 = extra git args
 bootstrap() {
   # music-suite itself: everything else needs its apps/ and packages/.
   if [ ! -f "$MUSIC_SUITE/package.json" ] && [ "$NO_CLONE" != 1 ]; then
-    clone_into "$MUSIC_SUITE" "music-suite" "--recurse-submodules" || return 1
+    clone_into "$MUSIC_SUITE" "mtilt-suite" "--recurse-submodules" || return 1
   fi
   # One JUCE. macOS usually has /Applications/JUCE; Linux has no standard
   # location, so this defines one rather than letting seven repos each fetch
