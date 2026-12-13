@@ -1,0 +1,290 @@
+#!/bin/bash
+# make-linux — wrap the suite's Linux builds (LV2, VST3, CLAP, standalone
+# apps) into installers: a Debian/Ubuntu package (.deb) and a tarball with an
+# install script, for the whole suite or, with --only, for one piece.
+#
+#   make-linux DIR...                     MTILT Suite: every piece found in DIR...
+#   make-linux --only Flue DIR...         Flue alone
+#   make-linux --dry-run [--only …] DIR…  list what would go in, build nothing
+#
+# Other options:
+#   --only NAME        only that piece ("Vane FX"); repeat for more
+#   --title NAME       default MTILT Suite, or the piece's name with one --only
+#   --version X        default: today, as YYYY.MM.DD
+#   -o, --output DIR   default: dist
+#
+# DIR is searched at any depth for *.lv2 and *.vst3 folders, *.clap, and a
+# standalone app: a Linux program named exactly like one of the plug-ins
+# (JUCE's Standalone/Flue, DPF's JACK build bin/Consort). Bundles inside
+# another bundle are part of it. Executable bits a CI download dropped are
+# given back.
+#
+# What comes out, in the output folder (Flue as the example):
+#   enkerli-flue_<version>_amd64.deb
+#       sudo apt install ./enkerli-flue_<version>_amd64.deb
+#       Plug-ins into /usr/lib/{lv2,vst3,clap}, the app into
+#       /usr/lib/enkerli/flue with `flue` on the PATH and a menu entry.
+#       Depends lists the libraries the binaries load, worked out from them
+#       (with the t64 names of Ubuntu 24.04 as alternatives), plus WebKitGTK
+#       and GTK, which the web-view UIs open at run time.
+#   flue-<version>-linux-x86_64.tar.gz
+#       For any distribution: ./install.sh puts the plug-ins in ~/.lv2,
+#       ~/.vst3 and ~/.clap and the app in ~/.local (no sudo);
+#       `sudo ./install.sh --system` uses /usr/local instead;
+#       --uninstall takes either back out.
+# The whole suite's .deb is enkerli-suite: it holds every piece and takes the
+# place of any single-piece package (Conflicts/Replaces/Provides), so either
+# route works and they don't fight over files.
+set -euo pipefail
+
+ID_PREFIX="enkerli"
+RETIRED=("Consort Next")
+
+die() { printf 'make-linux: %s\n' "$*" >&2; exit 1; }
+say() { printf '== %s\n' "$*"; }
+slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//'; }
+is_elf() { [ -f "$1" ] && [ "$(head -c 4 "$1" | od -An -c | tr -d ' ')" = '177ELF' ]; }
+
+OUT="dist" TITLE="" VERSION="$(date +%Y.%m.%d)" DRY=0 DIRS=() ONLY=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o|--output) OUT="$2"; shift ;;
+    --title) TITLE="$2"; shift ;;
+    --only) ONLY+=("$2"); shift ;;
+    --version) VERSION="$2"; shift ;;
+    --dry-run) DRY=1 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $1 (see --help)" ;;
+    *) DIRS+=("$1") ;;
+  esac
+  shift
+done
+[ ${#DIRS[@]} -gt 0 ] || die "name at least one folder of builds (see --help)"
+SUITE=1
+if [ ${#ONLY[@]} -gt 0 ]; then SUITE=0; fi
+if [ -z "$TITLE" ]; then
+  if [ ${#ONLY[@]} -eq 1 ]; then TITLE="${ONLY[0]}"; else TITLE="MTILT Suite"; fi
+fi
+wanted() {   # piece
+  local r o
+  for r in "${RETIRED[@]}"; do [ "$1" = "$r" ] && return 1; done
+  [ ${#ONLY[@]} -eq 0 ] && return 0
+  for o in "${ONLY[@]}"; do [ "$1" = "$o" ] && return 0; done
+  return 1
+}
+
+# ── Find the builds: piece<TAB>format<TAB>path ────────────────────────────
+LIST="$(mktemp)"; WORK="$(mktemp -d)"; trap 'rm -f "$LIST"; rm -rf "$WORK"' EXIT
+for d in "${DIRS[@]}"; do
+  [ -d "$d" ] || die "no folder $d"
+  find "$d" \( -name '*.lv2' -o -name '*.vst3' -o -name '*.clap' \) -prune -print
+done | while IFS= read -r b; do
+  base="$(basename "$b")"; piece="${base%.*}"
+  case "$base" in *.lv2) fmt=lv2 ;; *.vst3) fmt=vst3 ;; *.clap) fmt=clap ;; esac
+  if wanted "$piece"; then printf '%s\t%s\t%s\n' "$piece" "$fmt" "$b"; fi
+done > "$LIST.plug"
+# Standalone apps: a Linux program named like a plug-in, outside any bundle.
+for d in "${DIRS[@]}"; do
+  find "$d" \( -name '*.lv2' -o -name '*.vst3' -o -name '*.clap' \) -prune -o -type f -print
+done | while IFS= read -r f; do
+  name="$(basename "$f")"
+  cut -f1 "$LIST.plug" | grep -qxF -- "$name" || continue
+  if is_elf "$f"; then printf '%s\t%s\t%s\n' "$name" app "$f"; fi
+done > "$LIST.app"
+sort -t "$(printf '\t')" -k1,1f -k2,2 "$LIST.plug" "$LIST.app" | awk -F'\t' '!seen[$1 FS $2]++' > "$LIST"
+rm -f "$LIST.plug" "$LIST.app"
+[ -s "$LIST" ] || die "no .lv2, .vst3 or .clap found in ${DIRS[*]}${ONLY[0]:+ for ${ONLY[*]}}"
+
+say "$TITLE $VERSION, $(wc -l < "$LIST" | tr -d ' ') builds:"
+awk -F'\t' '{printf "   %-24s %-5s %s\n", $1, $2, $3}' "$LIST"
+[ "$DRY" = 1 ] && exit 0
+command -v dpkg-deb >/dev/null || die "dpkg-deb not found (this runs on Debian or Ubuntu)"
+command -v objdump >/dev/null || die "objdump not found (sudo apt install binutils)"
+mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
+
+# ── Stage: one tree per piece, laid out as the tarball has it ─────────────
+#   lv2/X.lv2  vst3/X.vst3  clap/X.clap  apps/<slug>/X   + pieces.txt
+STAGE="$WORK/stage"; mkdir -p "$STAGE"/{lv2,vst3,clap,apps}
+: > "$STAGE/pieces.txt"
+while IFS="$(printf '\t')" read -r piece fmt src; do
+  s="$(slug "$piece")"
+  case "$fmt" in
+    lv2|vst3|clap) cp -a "$src" "$STAGE/$fmt/" ;;
+    app) mkdir -p "$STAGE/apps/$s"; cp -a "$src" "$STAGE/apps/$s/$piece" ;;
+  esac
+  grep -qx "$s	$piece" "$STAGE/pieces.txt" || printf '%s\t%s\n' "$s" "$piece" >> "$STAGE/pieces.txt"
+done < "$LIST"
+# Give back executable bits: every ELF file, and folders readable by all.
+find "$STAGE" -type d -exec chmod 755 {} +
+find "$STAGE" -type f -exec chmod 644 {} +
+find "$STAGE" -type f | while IFS= read -r f; do if is_elf "$f"; then chmod 755 "$f"; fi; done
+
+# ── Libraries the binaries need, as Debian dependencies ───────────────────
+# Each entry: soname prefix, then the dependency (t64 names first: Ubuntu
+# 24.04 renamed them, and the plain name is what 22.04 and Debian 12 have).
+LIBMAP='
+libasound.so.     libasound2t64 | libasound2
+libfreetype.so.   libfreetype6
+libfontconfig.so. libfontconfig1
+libcurl.so.       libcurl4t64 | libcurl4
+libcurl-gnutls.   libcurl3t64-gnutls | libcurl3-gnutls
+libX11.so.        libx11-6
+libXext.so.       libxext6
+libXrandr.so.     libxrandr2
+libXcursor.so.    libxcursor1
+libXinerama.so.   libxinerama1
+libXrender.so.    libxrender1
+libXcomposite.so. libxcomposite1
+libGL.so.         libgl1
+libdbus-1.so.     libdbus-1-3
+libstdc++.so.     libstdc++6
+libgcc_s.so.      libgcc-s1
+libgtk-3.so.      libgtk-3-0t64 | libgtk-3-0
+libgdk-3.so.      libgtk-3-0t64 | libgtk-3-0
+libglib-2.0.so.   libglib2.0-0t64 | libglib2.0-0
+libgobject-2.0.so. libglib2.0-0t64 | libglib2.0-0
+libgio-2.0.so.    libglib2.0-0t64 | libglib2.0-0
+libwebkit2gtk-4.1.so. libwebkit2gtk-4.1-0
+libwebkit2gtk-4.0.so. libwebkit2gtk-4.0-37
+libjavascriptcoregtk-4.1.so. libjavascriptcoregtk-4.1-0
+libjack.so.       libjack-jackd2-0 | libjack0
+'
+# Opened at run time, so no ELF lists them: the web-view UIs.
+RUNTIME_DEPS="libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, libgtk-3-0t64 | libgtk-3-0"
+depends_for() {   # files...
+  local f needed glibc="" v libs="" dep line
+  for f in "$@"; do
+    is_elf "$f" || continue
+    needed="$(objdump -p "$f" 2>/dev/null | awk '$1=="NEEDED"{print $2}')"
+    libs="$libs"$'\n'"$needed"
+    v="$(objdump -T "$f" 2>/dev/null | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)"
+    if [ -n "$v" ] && { [ -z "$glibc" ] || [ "$(printf '%s\n%s\n' "$glibc" "$v" | sort -V | tail -1)" = "$v" ]; }; then glibc="$v"; fi
+  done
+  {
+    if [ -n "$glibc" ]; then echo "libc6 (>= $glibc)"; fi
+    printf '%s\n' "$libs" | sort -u | while IFS= read -r so; do
+      [ -n "$so" ] || continue
+      case "$so" in libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|ld-linux*|libresolv.so.*) continue ;; esac
+      dep=""
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        case "$so" in "${line%% *}"*) dep="$(printf '%s' "${line#* }" | sed 's/^ *//')"; break ;; esac
+      done <<< "$LIBMAP"
+      if [ -n "$dep" ]; then echo "$dep"; else printf 'make-linux: no package known for %s (left out of Depends)\n' "$so" >&2; fi
+    done
+    printf '%s\n' "$RUNTIME_DEPS" | tr ',' '\n' | sed 's/^ *//'
+  } | awk 'NF && !seen[$0]++' | paste -sd, - | sed 's/,/, /g'
+}
+
+desktop() {   # name exec
+  printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s, from the MTILT Suite\nExec="%s"\nIcon=audio-x-generic\nTerminal=false\nCategories=AudioVideo;Audio;Music;\n' "$1" "$1" "$2"
+}
+
+# ── The .deb ──────────────────────────────────────────────────────────────
+build_deb() {
+  local pkg="$1" root="$WORK/deb-$1" s piece arts
+  rm -rf "$root"; mkdir -p "$root/DEBIAN"
+  for fmt in lv2 vst3 clap; do
+    if [ -n "$(ls -A "$STAGE/$fmt")" ]; then mkdir -p "$root/usr/lib/$fmt"; cp -a "$STAGE/$fmt/." "$root/usr/lib/$fmt/"; fi
+  done
+  while IFS="$(printf '\t')" read -r s piece; do
+    [ -f "$STAGE/apps/$s/$piece" ] || continue
+    mkdir -p "$root/usr/lib/$ID_PREFIX/$s" "$root/usr/bin" "$root/usr/share/applications"
+    cp -a "$STAGE/apps/$s/." "$root/usr/lib/$ID_PREFIX/$s/"
+    ln -s "../lib/$ID_PREFIX/$s/$piece" "$root/usr/bin/$s"
+    desktop "$piece" "/usr/lib/$ID_PREFIX/$s/$piece" > "$root/usr/share/applications/com.enkerli.$s.desktop"
+  done < "$STAGE/pieces.txt"
+  local files=() deps
+  while IFS= read -r -d '' f; do files+=("$f"); done < <(find "$root/usr" -type f -print0)
+  deps="$(depends_for "${files[@]}")"
+  local names; names="$(cut -f2 "$STAGE/pieces.txt" | paste -sd, - | sed 's/,/, /g')"
+  local formats=""
+  for f in lv2 vst3 clap; do
+    if [ -n "$(ls -A "$STAGE/$f")" ]; then formats="$formats${formats:+, }$(printf '%s' "$f" | tr a-z A-Z)"; fi
+  done
+  if [ -n "$(ls -A "$STAGE/apps")" ]; then formats="$formats${formats:+, }standalone app"; fi
+  {
+    printf 'Package: %s\nVersion: %s\nArchitecture: amd64\nMaintainer: Enkerli\n' "$pkg" "$VERSION"
+    printf 'Section: sound\nPriority: optional\nInstalled-Size: %s\n' "$(du -sk "$root/usr" | cut -f1)"
+    printf 'Depends: %s\n' "$deps"
+    if [ "$SUITE" = 1 ]; then
+      arts="$(cut -f1 "$STAGE/pieces.txt" | sed "s/^/$ID_PREFIX-/" | paste -sd, - | sed 's/,/, /g')"
+      printf 'Provides: %s\nConflicts: %s\nReplaces: %s\n' "$arts" "$arts" "$arts"
+    else
+      printf 'Conflicts: %s-suite\nReplaces: %s-suite\n' "$ID_PREFIX" "$ID_PREFIX"
+    fi
+    if [ "$SUITE" = 1 ]; then printf 'Description: %s, every piece\n' "$TITLE"
+    else printf 'Description: %s, from the MTILT Suite\n' "$TITLE"; fi
+    printf ' %s: %s. Made by Enkerli.\n' "$names" "$formats"
+  } > "$root/DEBIAN/control"
+  dpkg-deb --root-owner-group --build "$root" "$OUT/${pkg}_${VERSION}_amd64.deb" >/dev/null
+  say "built ${pkg}_${VERSION}_amd64.deb"
+  dpkg-deb --info "$OUT/${pkg}_${VERSION}_amd64.deb" | sed -n '/Package:/,$p' | sed 's/^/   /'
+}
+
+# ── The tarball with its install script ───────────────────────────────────
+build_tar() {
+  local name="$1" dir="$WORK/tar/$1"
+  rm -rf "$WORK/tar"; mkdir -p "$dir"
+  cp -a "$STAGE/." "$dir/"
+  for fmt in lv2 vst3 clap apps; do [ -n "$(ls -A "$dir/$fmt")" ] || rmdir "$dir/$fmt"; done
+  cat > "$dir/install.sh" <<'SH'
+#!/bin/sh
+# Installs what this folder holds (see pieces.txt).
+#   ./install.sh                  for you: ~/.lv2, ~/.vst3, ~/.clap, apps in ~/.local
+#   sudo ./install.sh --system    for everyone: /usr/local/lib/{lv2,vst3,clap}, /usr/local
+#   ./install.sh --uninstall      (or with --system) takes them back out
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+sys=0 un=0
+for a in "$@"; do
+  case "$a" in --system) sys=1 ;; --uninstall) un=1 ;; *) echo "unknown option $a"; exit 2 ;; esac
+done
+if [ "$sys" = 1 ]; then
+  P=/usr/local; LV2=$P/lib/lv2; VST3=$P/lib/vst3; CLAP=$P/lib/clap
+else
+  P="$HOME/.local"; LV2="$HOME/.lv2"; VST3="$HOME/.vst3"; CLAP="$HOME/.clap"
+fi
+APPS="$P/lib/enkerli"; BIN="$P/bin"; MENU="$P/share/applications"
+for fmt in lv2 vst3 clap; do
+  [ -d "$here/$fmt" ] || continue
+  case $fmt in lv2) dest="$LV2" ;; vst3) dest="$VST3" ;; clap) dest="$CLAP" ;; esac
+  for b in "$here/$fmt"/*; do
+    n="$(basename "$b")"
+    rm -rf "${dest:?}/$n"
+    if [ "$un" = 0 ]; then mkdir -p "$dest"; cp -R "$b" "$dest/"; echo "  $dest/$n"; else echo "  removed $dest/$n"; fi
+  done
+done
+while IFS="$(printf '\t')" read -r s piece; do
+  [ -f "$here/apps/$s/$piece" ] || continue
+  rm -rf "${APPS:?}/$s" "$BIN/$s" "$MENU/com.enkerli.$s.desktop"
+  if [ "$un" = 1 ]; then echo "  removed $piece app"; continue; fi
+  mkdir -p "$APPS" "$BIN" "$MENU"
+  cp -R "$here/apps/$s" "$APPS/"
+  ln -s "$APPS/$s/$piece" "$BIN/$s"
+  printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s, from the MTILT Suite\nExec="%s"\nIcon=audio-x-generic\nTerminal=false\nCategories=AudioVideo;Audio;Music;\n' \
+    "$piece" "$piece" "$APPS/$s/$piece" > "$MENU/com.enkerli.$s.desktop"
+  echo "  $BIN/$s (and a menu entry)"
+done < "$here/pieces.txt"
+command -v update-desktop-database >/dev/null && update-desktop-database "$MENU" 2>/dev/null || true
+[ "$un" = 1 ] && echo "Done." || echo "Done. Rescan plug-ins in your host to see them."
+SH
+  chmod 755 "$dir/install.sh"
+  {
+    printf '%s %s for Linux (x86_64)\n\n' "$TITLE" "$VERSION"
+    printf 'Holds: %s\n\n' "$(cut -f2 "$STAGE/pieces.txt" | paste -sd, - | sed 's/,/, /g')"
+    printf 'Install for you (no sudo):     ./install.sh\n'
+    printf 'Install for everyone:          sudo ./install.sh --system\n'
+    printf 'Remove:                        ./install.sh --uninstall   (add --system if you used it)\n\n'
+    printf 'On Debian or Ubuntu the .deb of the same name does the same through apt.\n'
+    printf 'The plug-in UIs are web views: they need WebKitGTK (libwebkit2gtk-4.1-0 or -4.0-37) and GTK 3.\n'
+  } > "$dir/README.txt"
+  tar -C "$WORK/tar" -czf "$OUT/$name-linux-x86_64.tar.gz" "$name"
+  say "built $name-linux-x86_64.tar.gz"
+}
+
+if [ "$SUITE" = 1 ]; then base="mtilt-suite"; pkg="$ID_PREFIX-suite"
+else base="$(slug "$TITLE")"; pkg="$ID_PREFIX-$base"; fi
+build_deb "$pkg"
+build_tar "$base-$VERSION"
+say "done"
