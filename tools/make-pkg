@@ -1,0 +1,245 @@
+#!/bin/bash
+# make-pkg — wrap the suite's Mac bundles (AU, VST3, CLAP, apps) into one
+# installer package, "Enkerli Suite.pkg", whose Customize screen lists each
+# piece with its formats underneath, all ticked by default.
+#
+#   make-pkg DIR...                       unsigned package from the bundles found in DIR...
+#   make-pkg --app-identity "Developer ID Application: …" \
+#            --installer-identity "Developer ID Installer: …" DIR...
+#                                         bundles signed (hardened runtime) and package signed
+#   make-pkg … --notary-profile NAME DIR... also notarized and stapled (a profile saved
+#                                         with `xcrun notarytool store-credentials NAME`)
+#   make-pkg … --notary-key KEY.p8 --notary-key-id ID --notary-issuer UUID DIR...
+#                                         the same with an App Store Connect API key (CI)
+#
+# Other options:
+#   -o, --output FILE      default: dist/Enkerli Suite.pkg
+#   --version X            default: today, as YYYY.MM.DD
+#   --keychain PATH        keychain holding the identities (CI)
+#   --dry-run              list what would go in, build nothing
+#
+# DIR is searched for *.component, *.vst3, *.clap and *.app at any depth
+# (a bundle inside another is part of it). The bundles are copied, never
+# changed in place. Names the suite no longer ships (RETIRED) are skipped,
+# as in mac-install.
+#
+# Where things go: plug-ins into /Library/Audio/Plug-Ins/{Components,VST3,CLAP},
+# apps into /Applications, for every account on the Mac; Installer asks for
+# an admin password once. Each bundle is its own small package
+# (com.enkerli.suite.<piece>.<format>), marked not relocatable so Installer
+# never "upgrades" a copy it finds in a build folder. After an AU install,
+# macOS's Audio Unit cache is reset.
+#
+# Signing: each bundle is signed inside out with the hardened runtime and a
+# timestamp, keeping the entitlements it was built with (minus get-task-allow,
+# which notarization refuses); apps also get audio input, which macOS needs
+# before a hardened app can open the microphone. Unsigned packages still
+# install, but macOS makes people allow them in System Settings first.
+#
+# Needs macOS with Xcode's command line tools (pkgbuild, productbuild,
+# codesign, notarytool, stapler).
+set -euo pipefail
+
+RETIRED=("Consort Next")
+ID_PREFIX="com.enkerli.suite"
+
+die() { printf 'make-pkg: %s\n' "$*" >&2; exit 1; }
+say() { printf '== %s\n' "$*"; }
+
+OUT="dist/Enkerli Suite.pkg" VERSION="$(date +%Y.%m.%d)" APP_ID="" INST_ID="" KEYCHAIN=""
+NOTARY_PROFILE="" NOTARY_KEY="" NOTARY_KEY_ID="" NOTARY_ISSUER="" DRY=0 DIRS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o|--output) OUT="$2"; shift ;;
+    --version) VERSION="$2"; shift ;;
+    --app-identity) APP_ID="$2"; shift ;;
+    --installer-identity) INST_ID="$2"; shift ;;
+    --keychain) KEYCHAIN="$2"; shift ;;
+    --notary-profile) NOTARY_PROFILE="$2"; shift ;;
+    --notary-key) NOTARY_KEY="$2"; shift ;;
+    --notary-key-id) NOTARY_KEY_ID="$2"; shift ;;
+    --notary-issuer) NOTARY_ISSUER="$2"; shift ;;
+    --dry-run) DRY=1 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $1 (see --help)" ;;
+    *) DIRS+=("$1") ;;
+  esac
+  shift
+done
+[ ${#DIRS[@]} -gt 0 ] || die "name at least one folder of bundles (see --help)"
+NOTARIZE=0
+if [ -n "$NOTARY_PROFILE" ] || [ -n "$NOTARY_KEY" ]; then
+  NOTARIZE=1
+  [ -n "$APP_ID" ] && [ -n "$INST_ID" ] || die "notarizing needs --app-identity and --installer-identity"
+  if [ -n "$NOTARY_KEY" ]; then
+    [ -n "$NOTARY_KEY_ID" ] && [ -n "$NOTARY_ISSUER" ] || die "--notary-key needs --notary-key-id and --notary-issuer"
+  fi
+fi
+if [ "$DRY" = 0 ]; then
+  for t in pkgbuild productbuild codesign lipo /usr/libexec/PlistBuddy; do
+    command -v "$t" >/dev/null || die "$t not found; this runs on macOS with Xcode's command line tools"
+  done
+fi
+
+# ── Find the bundles ─────────────────────────────────────────────────────
+# One line per bundle: piece<TAB>format<TAB>path. The piece is the bundle's
+# name without its extension ("Vane FX"), the format one of au vst3 clap app.
+LIST="$(mktemp)"; trap 'rm -f "$LIST"' EXIT
+for d in "${DIRS[@]}"; do
+  [ -d "$d" ] || die "no folder $d"
+  find "$d" \( -name '*.component' -o -name '*.vst3' -o -name '*.clap' -o -name '*.app' \) -prune -print
+done | while IFS= read -r b; do
+  base="$(basename "$b")"; piece="${base%.*}"
+  case "$base" in
+    *.component) fmt=au rank=1 ;; *.vst3) fmt=vst3 rank=2 ;; *.clap) fmt=clap rank=3 ;; *.app) fmt=app rank=4 ;;
+  esac
+  skip=0; for r in "${RETIRED[@]}"; do if [ "$piece" = "$r" ]; then skip=1; fi; done
+  if [ "$skip" = 0 ]; then printf '%s\t%s\t%s\t%s\n' "$piece" "$rank" "$fmt" "$b"; fi
+done | sort -t "$(printf '\t')" -k1,1f -k2,2n | cut -f1,3- > "$LIST"
+
+[ -s "$LIST" ] || die "no .component, .vst3, .clap or .app found in ${DIRS[*]}"
+# Two copies of the same bundle (one folder holding two builds) would fight
+# over one install path: keep the first, say so.
+DUPES="$(cut -f1,2 "$LIST" | uniq -d)"
+if [ -n "$DUPES" ]; then
+  printf 'make-pkg: more than one copy of these; keeping the first found:\n%s\n' "$DUPES" >&2
+  awk -F'\t' '!seen[$1 FS $2]++' "$LIST" > "$LIST.u" && mv "$LIST.u" "$LIST"
+fi
+
+say "Version $VERSION, $(wc -l < "$LIST" | tr -d ' ') bundles:"
+awk -F'\t' '{printf "   %-24s %-5s %s\n", $1, $2, $3}' "$LIST"
+[ "$DRY" = 1 ] && exit 0
+
+slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//'; }
+xml() { printf '%s' "$1" | sed 's/&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g;s/"/\&quot;/g'; }
+
+WORK="$(mktemp -d)"; trap 'rm -f "$LIST"; rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/stage" "$WORK/pkgs" "$WORK/scripts-au" "$WORK/resources" "$(dirname "$OUT")"
+printf '#!/bin/sh\n# New or changed Audio Units show up once macOS rescans them.\nkillall -9 AudioComponentRegistrar 2>/dev/null\nexit 0\n' > "$WORK/scripts-au/postinstall"
+chmod +x "$WORK/scripts-au/postinstall"
+
+# ── Sign one bundle inside out ───────────────────────────────────────────
+KC=(); [ -n "$KEYCHAIN" ] && KC=(--keychain "$KEYCHAIN")
+sign_one() {   # path is_app
+  local p="$1" app="$2" ent="$WORK/ent.plist"
+  rm -f "$ent"
+  codesign -d --entitlements - --xml "$p" > "$ent" 2>/dev/null || true
+  [ -s "$ent" ] || printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict/></plist>\n' > "$ent"
+  /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.get-task-allow' "$ent" >/dev/null 2>&1 || true
+  if [ "$app" = 1 ]; then
+    /usr/libexec/PlistBuddy -c 'Add :com.apple.security.device.audio-input bool true' "$ent" >/dev/null 2>&1 \
+      || /usr/libexec/PlistBuddy -c 'Set :com.apple.security.device.audio-input true' "$ent"
+  fi
+  codesign --force --timestamp --options runtime --entitlements "$ent" --sign "$APP_ID" ${KC[@]+"${KC[@]}"} "$p"
+}
+sign_bundle() {   # path fmt
+  local b="$1" fmt="$2" n
+  # Nested code first, deepest first, so each signature covers signed contents.
+  find "$b" -mindepth 1 \( -name '*.appex' -o -name '*.framework' -o -name '*.dylib' -o -name '*.bundle' -o -name '*.xpc' -o -name '*.app' \) -prune -print |
+    awk '{ print gsub("/", "/") "\t" $0 }' | sort -rn | cut -f2- | while IFS= read -r n; do
+      sign_one "$n" 0
+    done
+  sign_one "$b" "$([ "$fmt" = app ] && echo 1 || echo 0)"
+  codesign --verify --strict --deep "$b"
+}
+
+# ── One component package per bundle ─────────────────────────────────────
+ARCHS_ALL=1   # 1 while every binary also runs on Intel
+while IFS="$(printf '\t')" read -r piece fmt src; do
+  s="$(slug "$piece")"; id="$ID_PREFIX.$s.$fmt"
+  case "$fmt" in
+    au)   loc="/Library/Audio/Plug-Ins/Components" ;;
+    vst3) loc="/Library/Audio/Plug-Ins/VST3" ;;
+    clap) loc="/Library/Audio/Plug-Ins/CLAP" ;;
+    app)  loc="/Applications" ;;
+  esac
+  root="$WORK/stage/$s.$fmt"; mkdir -p "$root"
+  ditto "$src" "$root/$(basename "$src")"
+  b="$root/$(basename "$src")"
+  # Give back any executable bit a plain CI download dropped.
+  find "$b" -type f -path '*/Contents/MacOS/*' -exec chmod +x {} +
+  for m in "$b"/Contents/MacOS/*; do
+    [ -f "$m" ] || continue
+    file -b "$m" | grep -q Mach-O || continue
+    lipo -archs "$m" 2>/dev/null | grep -qw x86_64 || ARCHS_ALL=0
+  done
+  if [ -n "$APP_ID" ]; then say "sign $piece ($fmt)"; sign_bundle "$b" "$fmt"; fi
+  plist="$WORK/$s.$fmt.plist"
+  pkgbuild --analyze --root "$root" "$plist" >/dev/null
+  i=0; while /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$plist" 2>/dev/null; do i=$((i+1)); done
+  scripts=(); [ "$fmt" = au ] && scripts=(--scripts "$WORK/scripts-au")
+  pkgbuild --quiet --root "$root" --component-plist "$plist" --identifier "$id" --version "$VERSION" \
+           --install-location "$loc" ${scripts[@]+"${scripts[@]}"} "$WORK/pkgs/$s.$fmt.pkg"
+  printf '%s\t%s\t%s\t%s\n' "$piece" "$fmt" "$s" "$id" >> "$WORK/made"
+done < "$LIST"
+
+# ── The installer: a choice per piece, a sub-choice per format ────────────
+if [ "$ARCHS_ALL" = 1 ]; then ARCHS="x86_64,arm64"; else ARCHS="arm64"; fi
+fmt_title() { case "$1" in au) echo "Audio Unit (Logic, GarageBand, MainStage)" ;; vst3) echo "VST3" ;; clap) echo "CLAP" ;; app) echo "App" ;; esac; }
+cat > "$WORK/resources/readme.txt" <<TXT
+Enkerli Suite $VERSION
+
+Plug-ins go to /Library/Audio/Plug-Ins (Components, VST3, CLAP) and apps to
+/Applications, for every account on this Mac. Customize lets you leave out
+pieces or formats. Restart Logic, or rescan in your host, to see changes.
+
+$([ "$ARCHS" = arm64 ] && echo "These builds are for Apple Silicon Macs only.")
+
+To remove a piece later, in Terminal (Vane as the example):
+  pkgutil --pkgs | grep $ID_PREFIX
+  sudo rm -rf "/Library/Audio/Plug-Ins/Components/Vane.component" \\
+              "/Library/Audio/Plug-Ins/VST3/Vane.vst3" \\
+              "/Library/Audio/Plug-Ins/CLAP/Vane.clap" "/Applications/Vane.app"
+  for p in \$(pkgutil --pkgs | grep '$ID_PREFIX.vane\.'); do sudo pkgutil --forget "\$p"; done
+TXT
+{
+  printf '<?xml version="1.0" encoding="utf-8"?>\n<installer-gui-script minSpecVersion="2">\n'
+  printf '  <title>Enkerli Suite</title>\n'
+  printf '  <options customize="always" require-scripts="false" hostArchitectures="%s"/>\n' "$ARCHS"
+  printf '  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>\n'
+  printf '  <allowed-os-versions><os-version min="11.0"/></allowed-os-versions>\n'
+  printf '  <readme file="readme.txt" mime-type="text/plain"/>\n'
+  printf '  <choices-outline>\n'
+  prev=""
+  while IFS="$(printf '\t')" read -r piece fmt s id; do
+    if [ "$s" != "$prev" ]; then
+      [ -n "$prev" ] && printf '    </line>\n'
+      printf '    <line choice="%s">\n' "$s"; prev="$s"
+    fi
+    printf '      <line choice="%s.%s"/>\n' "$s" "$fmt"
+  done < "$WORK/made"
+  printf '    </line>\n  </choices-outline>\n'
+  prev=""
+  while IFS="$(printf '\t')" read -r piece fmt s id; do
+    if [ "$s" != "$prev" ]; then
+      printf '  <choice id="%s" title="%s"/>\n' "$s" "$(xml "$piece")"; prev="$s"
+    fi
+    printf '  <choice id="%s.%s" title="%s"><pkg-ref id="%s"/></choice>\n' "$s" "$fmt" "$(xml "$(fmt_title "$fmt")")" "$id"
+    printf '  <pkg-ref id="%s" version="%s" onConclusion="none">%s.%s.pkg</pkg-ref>\n' "$id" "$VERSION" "$s" "$fmt"
+  done < "$WORK/made"
+  printf '</installer-gui-script>\n'
+} > "$WORK/distribution.xml"
+
+ISIGN=(); [ -n "$INST_ID" ] && ISIGN=(--sign "$INST_ID" --timestamp ${KC[@]+"${KC[@]}"})
+rm -f "$OUT"
+productbuild --quiet --distribution "$WORK/distribution.xml" --package-path "$WORK/pkgs" \
+             --resources "$WORK/resources" --version "$VERSION" ${ISIGN[@]+"${ISIGN[@]}"} "$OUT"
+say "built $OUT ($(du -h "$OUT" | cut -f1 | tr -d ' '), for $ARCHS)"
+if [ -n "$INST_ID" ]; then pkgutil --check-signature "$OUT" | sed -n '1,4p'; fi
+
+# ── Notarize and staple ──────────────────────────────────────────────────
+if [ "$NOTARIZE" = 1 ]; then
+  if [ -n "$NOTARY_PROFILE" ]; then AUTH=(--keychain-profile "$NOTARY_PROFILE")
+  else AUTH=(--key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"); fi
+  say "notarize (usually a few minutes)"
+  res="$(xcrun notarytool submit "$OUT" "${AUTH[@]}" --wait --output-format json)" || true
+  printf '%s\n' "$res"
+  sub="$(printf '%s' "$res" | sed -n 's/.*"id" *: *"\([^"]*\)".*/\1/p' | head -1)"
+  if ! printf '%s' "$res" | grep -q '"status" *: *"Accepted"'; then
+    [ -n "$sub" ] && xcrun notarytool log "$sub" "${AUTH[@]}" || true
+    die "notarization was not accepted (log above)"
+  fi
+  xcrun stapler staple "$OUT"
+  spctl --assess --type install -vv "$OUT" || true
+fi
+say "done"
