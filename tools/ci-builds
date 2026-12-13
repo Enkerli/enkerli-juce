@@ -77,10 +77,12 @@ command -v gh >/dev/null || die "gh not found (brew install gh, then gh auth log
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 SRC="$OUT/SOURCES.txt"; : > "$SRC"
 
-# newest artifact by that name, from BRANCH, not expired: "id run sha date"
+# newest artifact by that name, from BRANCH of this repo itself (not a fork's
+# branch of the same name), not expired: "id run sha date"
 latest() {
   gh api "repos/$1/actions/artifacts?name=$2&per_page=50" -q \
-    "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$BRANCH\")][0]
+    "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$BRANCH\")
+       | select(.workflow_run.head_repository_id == .workflow_run.repository_id)][0]
      | select(. != null) | \"\(.id) \(.workflow_run.id) \(.workflow_run.head_sha[0:7]) \(.created_at)\"" 2>/dev/null \
     | grep -E '^[0-9]+ [0-9]+ ' | head -1
 }
