@@ -148,18 +148,12 @@ jobs:
         run: ${{ inputs.prebuild }}
 
       # ── Configure ──
-      # The macOS leg builds universal binaries (Apple Silicon and Intel), so
-      # one zip and the suite installer serve every Mac. It comes before
-      # cmake-args, so a caller can still narrow it. The list stays quoted:
-      # a bare semicolon would end the shell command (see rnd-companion's
-      # release.yml).
       - name: Configure (desktop)
         if: ${{ !matrix.ios }}
         working-directory: plugin
         run: >-
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ${{ (!matrix.linux && !matrix.windows) && '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"' || '' }}
           ${{ inputs.cmake-args }}
 
       - name: Configure (iOS)
@@ -285,11 +279,7 @@ jobs:
           find plugin/build -path '*_artefacts/*' \
             \( -name '*.component' -o -name '*.vst3' -o -name '*.clap' -o -name '*.app' \) \
             -prune -print | while IFS= read -r b; do
-              exe="$(find "$b/Contents/MacOS" -type f -maxdepth 1 2>/dev/null | head -n 1)"
-              archs="$( [ -n "$exe" ] && lipo -archs "$exe" 2>/dev/null || echo unknown)"
-              echo "== $b ($archs)"
-              case "$archs" in *arm64*x86_64*|*x86_64*arm64*) ;;
-                *) echo "::warning::$(basename "$b") is not universal ($archs)";; esac
+              echo "== $b"
               ditto -c -k --keepParent "$b" "mac-bundles/$(basename "$b").zip"
             done
           ls -l mac-bundles
