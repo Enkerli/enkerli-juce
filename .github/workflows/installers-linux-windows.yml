@@ -13,7 +13,9 @@ name: Installers (Linux, Windows)
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    # installers/per-piece: lets the branch run before this file is on main
+    # (workflow_dispatch only finds workflows on main); harmless once merged.
+    branches: [main, installers/per-piece]
     paths:
       - tools/make-linux
       - tools/make-windows
