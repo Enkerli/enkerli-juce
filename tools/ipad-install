@@ -10,7 +10,7 @@
 #   ipad-install --keep [DIR] [names]   copy them into DIR (default $SUITE_ROOT/ipad-apps), dated,
 #                                       so a cleaned build folder doesn't take them away
 #   ipad-install --from DIR ...         look in DIR instead (a --keep folder), e.g. --from ipad-apps all
-#   ipad-install --device NAME ...      which iPad (xcrun devicectl list devices); default: the one connected
+#   ipad-install --device NAME ...      which iPad (xcrun devicectl list devices); default: $IPAD, else the one connected
 #   ipad-install --dry-run ...          say what would be installed or kept
 #
 # Where it looks: every build-ios folder (or build-…-ios, as Frankensax's) under $SUITE_ROOT (the folder holding
@@ -109,6 +109,9 @@ if [ "$KEEP" = 1 ]; then
 fi
 
 # ── Install ───────────────────────────────────────────────────────────────────
+# $IPAD (the iPad's name, as suite-build and the build scripts take it) names
+# the device when --device doesn't; "0"/"1" are suite-build's own flag, not a name.
+if [ -z "$DEVICE" ] && [ -n "${IPAD:-}" ] && [ "$IPAD" != 0 ] && [ "$IPAD" != 1 ]; then DEVICE="$IPAD"; fi
 if [ -z "$DEVICE" ]; then
   dj="$(mktemp)"
   xcrun devicectl list devices --json-output "$dj" >/dev/null 2>&1
