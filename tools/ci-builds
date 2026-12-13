@@ -26,7 +26,7 @@ set -uo pipefail
 # Mac artifact(s, first kept one wins) | Linux | Windows; - for none.
 PIECES='
 Consort            | Enkerli/music-suite               | consort-macos                                                   | consort-linux                   | -
-Cushion            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
+Cushion            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | -                               | -
 DrawnQurve         | Enkerli/DrawnQurve                | DrawnQurve-macOS-bundles,DrawnQurve-macOS                       | DrawnQurve-Linux                | DrawnQurve-Windows
 Flue               | Enkerli/Flue                      | Flue-macOS-bundles,Flue-macOS                                   | Flue-Linux                      | Flue-Windows
 GloriArp           | Enkerli/music-suite               | gloriarp-macos                                                  | gloriarp-linux                  | -
@@ -38,7 +38,7 @@ Serpe              | Enkerli/rhythm_pattern_explorer   | rhythm_pattern_explorer
 Suite Workspace    | Enkerli/workspace-plugin          | workspace-plugin-macOS-bundles,workspace-plugin-macOS           | workspace-plugin-Linux          | workspace-plugin-Windows
 Twirl              | Enkerli/twirl-dpf                 | twirl-macos                                                     | twirl-linux                     | -
 Vane               | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
-Vane FX            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
+Vane FX            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | -                               | -
 '
 
 die() { printf 'ci-builds: %s\n' "$*" >&2; exit 1; }

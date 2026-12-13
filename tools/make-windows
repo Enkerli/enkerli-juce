@@ -62,11 +62,12 @@ if [ ${#ONLY[@]} -gt 0 ]; then SUITE=0; fi
 if [ -z "$TITLE" ]; then
   if [ ${#ONLY[@]} -eq 1 ]; then TITLE="${ONLY[0]}"; else TITLE="MTILT Suite"; fi
 fi
+lc() { printf "%s" "$1" | tr "[:upper:]" "[:lower:]"; }
 wanted() {
   local r o
   for r in "${RETIRED[@]}"; do [ "$1" = "$r" ] && return 1; done
   [ ${#ONLY[@]} -eq 0 ] && return 0
-  for o in "${ONLY[@]}"; do [ "$1" = "$o" ] && return 0; done
+  for o in "${ONLY[@]}"; do [ "$(lc "$1")" = "$(lc "$o")" ] && return 0; done   # twirl.clap is Twirl
   return 1
 }
 
@@ -176,5 +177,5 @@ if [ -z "$ISCC" ]; then
   done
 fi
 [ -n "$ISCC" ] || die "Inno Setup 6 not found (choco install innosetup, or --iscc PATH)"
-"$ISCC" /Q "$(winpath "$ISS")"
+MSYS2_ARG_CONV_EXCL="*" "$ISCC" /Q "$(winpath "$ISS")"
 say "built $name.exe ($(du -h "$OUT/$name.exe" | cut -f1 | tr -d ' '))"
