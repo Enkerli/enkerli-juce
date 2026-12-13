@@ -7,10 +7,11 @@
 #
 # It builds every version the archetype emits — macOS AU/VST3/CLAP, Windows
 # VST3/CLAP, Linux LV2/CLAP (+ Standalone everywhere), and an unsigned iOS
-# AUv3/Standalone compile — proving the whole matrix builds. The WebUI source
-# lives in the music-suite monorepo, checked out as a sibling and its deps
-# installed (esbuild bundles it during the CMake build). JUCE is fetched (or a
-# vendored copy is used); enkerli-juce is the one submodule.
+# AUv3/Standalone compile — proving the whole matrix builds. Windows builds on
+# the default branch and tags only, unless the caller asks (windows input).
+# The WebUI source lives in the music-suite monorepo, checked out as a sibling
+# and its deps installed (esbuild bundles it during the CMake build). JUCE is
+# fetched (or a vendored copy is used); enkerli-juce is the one submodule.
 name: build-plugin
 
 on:
@@ -39,6 +40,17 @@ on:
           its rung; this covers the two platforms nothing else touches.
         type: boolean
         default: false
+      windows:
+        description: >-
+          When to build the Windows leg: "main" (the default) builds it on the
+          default branch and on tags, which is where the Windows installers
+          (tools/ci-builds reads main) and tagged releases take their builds
+          from, and skips it on other branches and pull requests, where it was
+          the slowest leg (MSBuild ignores ccache, so every run was cold).
+          "always" builds it everywhere, "never" nowhere. pluginval: true also
+          builds it, since its Windows rung needs the build.
+        type: string
+        default: main
       ios:
         description: >-
           Build the unsigned iOS leg. Default true, which is the historical
@@ -55,8 +67,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Built from an expression so the iOS leg can be dropped entirely rather
-        # than started and skipped: a matrix `exclude` cannot read an input, and
+        # Built from an expression so the Windows and iOS legs can be dropped
+        # entirely (see the windows and ios inputs) rather than started and
+        # skipped: a matrix `exclude` cannot read an input, and
         # an `if` on the job still spins up the runner.
         #
         # iOS shares the macOS runner; ios=true switches to the Xcode generator
@@ -76,9 +89,13 @@ jobs:
         # not existing. Building against the older glibc costs nothing and drops
         # the floor to 2.35.
         include: >-
-          ${{ fromJSON(inputs.ios
-            && '[{"os":"macos-latest","name":"macOS"},{"os":"ubuntu-22.04","name":"Linux","linux":true},{"os":"windows-latest","name":"Windows","windows":true},{"os":"macos-latest","name":"iOS","ios":true}]'
-            || '[{"os":"macos-latest","name":"macOS"},{"os":"ubuntu-22.04","name":"Linux","linux":true},{"os":"windows-latest","name":"Windows","windows":true}]') }}
+          ${{ fromJSON(format('[{0}{1}{2}]',
+            '{"os":"macos-latest","name":"macOS"},{"os":"ubuntu-22.04","name":"Linux","linux":true}',
+            (inputs.windows != 'never' && (inputs.windows == 'always' || inputs.pluginval
+              || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+              || startsWith(github.ref, 'refs/tags/')))
+              && ',{"os":"windows-latest","name":"Windows","windows":true}' || '',
+            inputs.ios && ',{"os":"macos-latest","name":"iOS","ios":true}' || '')) }}
     steps:
       - name: Checkout plugin
         uses: actions/checkout@v4
