@@ -285,7 +285,7 @@ jobs:
           find plugin/build -path '*_artefacts/*' \
             \( -name '*.component' -o -name '*.vst3' -o -name '*.clap' -o -name '*.app' \) \
             -prune -print | while IFS= read -r b; do
-              exe="$(find "$b/Contents/MacOS" -type f -maxdepth 1 2>/dev/null | head -n 1)"
+              exe="$(find "$b/Contents/MacOS" -maxdepth 1 -type f 2>/dev/null | head -n 1 || true)"
               archs="$( [ -n "$exe" ] && lipo -archs "$exe" 2>/dev/null || echo unknown)"
               echo "== $b ($archs)"
               case "$archs" in *arm64*x86_64*|*x86_64*arm64*) ;;
