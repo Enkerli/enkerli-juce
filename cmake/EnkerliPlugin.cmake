@@ -24,7 +24,7 @@ set(ENKERLI_IOS_TEAM_ID "P8W7XXJN6C" CACHE STRING "Apple Developer Team ID for i
 # packages/library/native/SuiteLibraryJuce.h). The group has to be registered
 # for the signing team (Apple developer account, Identifiers, App Groups);
 # -DENKERLI_APP_GROUP= (empty) builds without it, each app keeping its own folder.
-set(ENKERLI_APP_GROUP "group.com.enkerli.suite" CACHE STRING "App Group the suite's iPad apps share (empty: none)")
+set(ENKERLI_APP_GROUP "group.com.enkerli.mtilt" CACHE STRING "App Group the suite's iPad apps share (empty: none)")
 
 # Installing a desktop build copies it into the user plug-in folders, which are
 # SHARED — so building an experimental branch silently replaces the plugin your
