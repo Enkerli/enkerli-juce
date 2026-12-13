@@ -1,4 +1,4 @@
-# Builds "Enkerli Suite.pkg" from the newest Mac build each suite piece keeps
+# Builds "MTILT Suite.pkg" from the newest Mac build each suite piece keeps
 # in CI (tools/ci-mac-bundles), with tools/make-pkg. Run it from the Actions
 # tab or with `gh workflow run suite-pkg.yml -R Enkerli/enkerli-juce`; it also
 # runs when either tool or this file changes on main.
@@ -80,7 +80,7 @@ jobs:
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
           set -euo pipefail
-          args=(--version "$(date -u +%Y.%m.%d).${{ github.run_number }}" -o "dist/Enkerli Suite.pkg")
+          args=(--version "$(date -u +%Y.%m.%d).${{ github.run_number }}" -o "dist/MTILT Suite.pkg")
           if [ -n "${APP_IDENTITY:-}" ]; then
             args+=(--app-identity "$APP_IDENTITY" --installer-identity "$INSTALLER_IDENTITY" --keychain "$SIGN_KEYCHAIN")
           fi
@@ -93,7 +93,7 @@ jobs:
       - name: Upload the package
         uses: actions/upload-artifact@v4
         with:
-          name: enkerli-suite-pkg
+          name: mtilt-suite-pkg
           retention-days: 30
           path: dist/
 

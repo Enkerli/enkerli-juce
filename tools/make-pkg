@@ -1,6 +1,6 @@
 #!/bin/bash
 # make-pkg — wrap the suite's Mac bundles (AU, VST3, CLAP, apps) into one
-# installer package, "Enkerli Suite.pkg", whose Customize screen lists each
+# installer package, "MTILT Suite.pkg", whose Customize screen lists each
 # piece with its formats underneath, all ticked by default.
 #
 #   make-pkg DIR...                       unsigned package from the bundles found in DIR...
@@ -13,7 +13,7 @@
 #                                         the same with an App Store Connect API key (CI)
 #
 # Other options:
-#   -o, --output FILE      default: dist/Enkerli Suite.pkg
+#   -o, --output FILE      default: dist/MTILT Suite.pkg
 #   --version X            default: today, as YYYY.MM.DD
 #   --keychain PATH        keychain holding the identities (CI)
 #   --dry-run              list what would go in, build nothing
@@ -46,7 +46,7 @@ ID_PREFIX="com.enkerli.suite"
 die() { printf 'make-pkg: %s\n' "$*" >&2; exit 1; }
 say() { printf '== %s\n' "$*"; }
 
-OUT="dist/Enkerli Suite.pkg" VERSION="$(date +%Y.%m.%d)" APP_ID="" INST_ID="" KEYCHAIN=""
+OUT="dist/MTILT Suite.pkg" VERSION="$(date +%Y.%m.%d)" APP_ID="" INST_ID="" KEYCHAIN=""
 NOTARY_PROFILE="" NOTARY_KEY="" NOTARY_KEY_ID="" NOTARY_ISSUER="" DRY=0 DIRS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -177,7 +177,7 @@ done < "$LIST"
 if [ "$ARCHS_ALL" = 1 ]; then ARCHS="x86_64,arm64"; else ARCHS="arm64"; fi
 fmt_title() { case "$1" in au) echo "Audio Unit (Logic, GarageBand, MainStage)" ;; vst3) echo "VST3" ;; clap) echo "CLAP" ;; app) echo "App" ;; esac; }
 cat > "$WORK/resources/readme.txt" <<TXT
-Enkerli Suite $VERSION
+MTILT Suite $VERSION
 
 Plug-ins go to /Library/Audio/Plug-Ins (Components, VST3, CLAP) and apps to
 /Applications, for every account on this Mac. Customize lets you leave out
@@ -194,7 +194,7 @@ To remove a piece later, in Terminal (Vane as the example):
 TXT
 {
   printf '<?xml version="1.0" encoding="utf-8"?>\n<installer-gui-script minSpecVersion="2">\n'
-  printf '  <title>Enkerli Suite</title>\n'
+  printf '  <title>MTILT Suite</title>\n'
   printf '  <options customize="always" require-scripts="false" hostArchitectures="%s"/>\n' "$ARCHS"
   printf '  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>\n'
   printf '  <allowed-os-versions><os-version min="11.0"/></allowed-os-versions>\n'
