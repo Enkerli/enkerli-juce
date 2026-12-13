@@ -73,8 +73,12 @@ wanted() {
 
 # ── Find the builds: piece<TAB>format<TAB>path ────────────────────────────
 LIST="$(mktemp)"; trap 'rm -f "$LIST" "$LIST.plug" "$LIST.app"' EXIT
+# Inno Setup reads source paths from the .iss's folder, so make them absolute.
+for i in "${!DIRS[@]}"; do
+  [ -d "${DIRS[$i]}" ] || die "no folder ${DIRS[$i]}"
+  DIRS[$i]="$(cd "${DIRS[$i]}" && pwd)"
+done
 for d in "${DIRS[@]}"; do
-  [ -d "$d" ] || die "no folder $d"
   find "$d" \( -name '*.vst3' -o -name '*.clap' \) -prune -print
 done | while IFS= read -r b; do
   base="$(basename "$b")"; piece="${base%.*}"
@@ -87,7 +91,9 @@ done | while IFS= read -r f; do
   name="$(basename "$f" .exe)"
   if cut -f1 "$LIST.plug" | grep -qxF -- "$name"; then printf '%s\t%s\t%s\n' "$name" app "$f"; fi
 done > "$LIST.app"
-sort -t "$(printf '\t')" -k1,1f -k2,2 "$LIST.plug" "$LIST.app" | awk -F'\t' '!seen[$1 FS $2]++' > "$LIST"
+# One build per piece and format: a Release build wins over a Debug one.
+cat "$LIST.plug" "$LIST.app" | awk -F'\t' '{ print ($3 ~ /\/Debug\//) "\t" $0 }' \
+  | sort -t "$(printf '\t')" -k2,2f -k3,3 -k1,1n | cut -f2- | awk -F'\t' '!seen[$1 FS $2]++' > "$LIST"
 [ -s "$LIST" ] || die "no .vst3 or .clap found in ${DIRS[*]}${ONLY[0]:+ for ${ONLY[*]}}"
 
 say "$TITLE $VERSION, $(wc -l < "$LIST" | tr -d ' ') builds:"
