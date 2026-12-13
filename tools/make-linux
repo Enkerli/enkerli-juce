@@ -167,7 +167,7 @@ depends_for() {   # files...
     if [ -n "$glibc" ]; then echo "libc6 (>= $glibc)"; fi
     printf '%s\n' "$libs" | sort -u | while IFS= read -r so; do
       [ -n "$so" ] || continue
-      case "$so" in libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|ld-linux*|libresolv.so.*) continue ;; esac
+      case "$so" in libc.so.*|libm.so.*|libmvec.so.*|libdl.so.*|libpthread.so.*|librt.so.*|ld-linux*|libresolv.so.*) continue ;; esac
       dep=""
       while IFS= read -r line; do
         [ -n "$line" ] || continue
