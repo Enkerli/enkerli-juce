@@ -26,8 +26,8 @@
 # `MTILT_SUITE` or `MUSIC_SUITE` (default `$SUITE_ROOT/mtilt-suite`, else
 # `$SUITE_ROOT/music-suite`; override with `export MTILT_SUITE=/path/to/it`) — only consulted for midicurator/proggenie's WebUI-regen
 # prebuild step. The OTHER five repos (pitchfold, vane, serpe, drawnqurve,
-# workspace) find music-suite themselves at CMake time, independent of this
-# script — see BUILD.md §4 in music-suite for their sibling/nested/
+# workspace) find the suite checkout themselves at CMake time, independent of this
+# script — see BUILD.md §4 in mtilt-suite for their sibling/nested/
 # `MUSIC_SUITE`-env/`webui.local.cmake` probing order.
 #
 # JUCE itself is looked up once via `JUCE_PATH` (default `$SUITE_ROOT/JUCE`;
@@ -74,14 +74,14 @@
 #   --status    Print, per repo: its branch, how far behind origin it is (as of
 #               the last fetch), its last commit, and when its installed AU,
 #               VST3 and CLAP were built. Builds nothing.
-#   --pull      Update first: music-suite, then each selected repo and its
+#   --pull      Update first: mtilt-suite, then each selected repo and its
 #               submodules (git pull --ff-only). Replaces the by-hand
 #               nine-repo for-loop in BUILD.md's Quickstart. A repo with
 #               local changes fails loudly rather than being skipped — the
 #               one exception is the two committed WebUI bundles, which are
 #               generated files this script rewrites anyway.
 #   --no-clone  Do not clone anything. By default a missing repo, a missing
-#               music-suite, a missing JUCE and a missing clap-juce-extensions
+#               mtilt-suite, a missing JUCE and a missing clap-juce-extensions
 #               are all cloned into SUITE_ROOT — so a machine with nothing on
 #               it is a supported starting point, not a prerequisite.
 #   --no-link   Do not touch the global `msuite`. By default the checkout you
@@ -130,19 +130,19 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 JUCE_REPO="$(cd "$HERE/.." && pwd)"                      # .../enkerli-juce (this script lives in its tools/)
 SUITE_ROOT="${SUITE_ROOT:-$(cd "$JUCE_REPO/.." && pwd)}" # parent of enkerli-juce, by default
-# Two layouts are supported (BUILD.md §4.0): repos as SIBLINGS of music-suite
-# (the default), or repos NESTED inside the music-suite checkout — in which
-# case SUITE_ROOT already IS music-suite and "$SUITE_ROOT/music-suite" would
+# Two layouts are supported (BUILD.md §4.0): repos as SIBLINGS of mtilt-suite
+# (the default), or repos NESTED inside the suite checkout — in which
+# case SUITE_ROOT already IS the suite and "$SUITE_ROOT/mtilt-suite" would
 # not exist. Detect that rather than failing with a confusing "not found".
 # The repo is Enkerli/mtilt-suite since its rename from music-suite; a local
-# checkout may carry either name. MTILT_SUITE wins over MUSIC_SUITE, and both
+# checkout may still carry the old name. MTILT_SUITE wins over MUSIC_SUITE, and both
 # are exported with the same value so every repo's probe finds it.
 MUSIC_SUITE="${MTILT_SUITE:-${MUSIC_SUITE:-}}"
 if [ -z "$MUSIC_SUITE" ]; then
   if [ -f "$SUITE_ROOT/mtilt-suite/package.json" ]; then MUSIC_SUITE="$SUITE_ROOT/mtilt-suite"
   elif [ -f "$SUITE_ROOT/music-suite/package.json" ]; then MUSIC_SUITE="$SUITE_ROOT/music-suite"
   elif [ -f "$SUITE_ROOT/package.json" ] && [ -d "$SUITE_ROOT/apps" ]; then MUSIC_SUITE="$SUITE_ROOT"
-  else MUSIC_SUITE="$SUITE_ROOT/music-suite"; fi   # where a fresh clone goes: the folder name every repo knows
+  else MUSIC_SUITE="$SUITE_ROOT/mtilt-suite"; fi   # where a fresh clone goes: the repo's own name
 fi
 MTILT_SUITE="$MUSIC_SUITE"
 export MUSIC_SUITE MTILT_SUITE                     # the CMake-side repos probe these too
@@ -410,7 +410,7 @@ status() {
     printf '%-12s %-12s %-7s %-10s %s\n' "$a" "$br" "$behind" "${last:--}" "$s"
   done
   printf '\nBRANCH ending in ! is not the default branch. BEHIND counts from the last fetch.\n'
-  printf 'A date ending in * was built before the repo'"'"'s last commit. Shared code from music-suite\n'
+  printf 'A date ending in * was built before the repo'"'"'s last commit. Shared code from mtilt-suite\n'
   printf '(packages/, apps/) can make a build stale too; this does not check that.\n'
   exit 0
 }
@@ -705,7 +705,7 @@ clone_into() {   # $1 = destination dir, $2 = repo name, $3 = extra git args
 }
 
 bootstrap() {
-  # music-suite itself: everything else needs its apps/ and packages/.
+  # The suite checkout itself: everything else needs its apps/ and packages/.
   if [ ! -f "$MUSIC_SUITE/package.json" ] && [ "$NO_CLONE" != 1 ]; then
     clone_into "$MUSIC_SUITE" "mtilt-suite" "--recurse-submodules" || return 1
   fi
@@ -763,15 +763,15 @@ link_cli() {
 monorepo_prep() {
   if [ "$NO_NODE" = 1 ]; then printf -- '— monorepo prep skipped (--no-node)\n'; return 0; fi
   if [ ! -d "$MUSIC_SUITE" ]; then
-    printf 'NOTE: music-suite not found at %s — skipping the shared-package build.\n      MIDIcurator/ProgGenie bundles would be built against whatever dist/ is there.\n' "$MUSIC_SUITE" >&2
+    printf 'NOTE: mtilt-suite not found at %s — skipping the shared-package build.\n      MIDIcurator/ProgGenie bundles would be built against whatever dist/ is there.\n' "$MUSIC_SUITE" >&2
     return 0
   fi
   # The WebUIs of every plug-in come from this checkout: a branch here goes
   # into all of them.
-  branch_check "$MUSIC_SUITE" "music-suite" || return 1
+  branch_check "$MUSIC_SUITE" "mtilt-suite" || return 1
   if [ "$PULL" = 1 ]; then
-    printf -- '— pulling music-suite\n'
-    pull_repo "$MUSIC_SUITE" "music-suite" || return 1
+    printf -- '— pulling mtilt-suite\n'
+    pull_repo "$MUSIC_SUITE" "mtilt-suite" || return 1
   fi
   if [ ! -d "$MUSIC_SUITE/node_modules" ]; then
     # Do it rather than instruct: "run npm install first" is exactly the
