@@ -25,8 +25,8 @@ Enkerli/midicurator-plugin         midicurator-plugin-macOS-bundles         midi
 Enkerli/progression-studio-plugin  progression-studio-plugin-macOS-bundles  progression-studio-plugin-macOS
 Enkerli/rhythm_pattern_explorer    rhythm_pattern_explorer-macOS-bundles    rhythm_pattern_explorer-macOS
 Enkerli/rnd-companion              rnd-companion-macOS-bundles              rnd-companion-macOS
-Enkerli/music-suite                consort-macos                            -
-Enkerli/music-suite                gloriarp-macos                           -
+Enkerli/mtilt-suite                consort-macos                            -
+Enkerli/mtilt-suite                gloriarp-macos                           -
 Enkerli/twirl-dpf                  twirl-macos                              -
 "
 
