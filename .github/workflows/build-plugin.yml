@@ -149,15 +149,36 @@ jobs:
 
       # Compiler cache. macOS and Linux both configure with the Makefile
       # generator (juceaide + the plugin build), which honours the compiler
-      # launcher — install ccache on every desktop leg so the launcher resolves
-      # (Windows' MSBuild ignores the launcher, but ccache must still exist or
-      # the flag hits "command not found"). The iOS leg uses the Xcode generator
-      # and sets no launcher.
+      # launcher. Windows' MSBuild ignores the launcher, but ccache must still
+      # exist or the flag hits "command not found". The iOS leg uses the Xcode
+      # generator, which has no launcher: it reaches ccache through wrapper
+      # compilers set as Xcode's CC/CXX (next step).
       - name: ccache
-        if: ${{ !matrix.ios }}
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ${{ github.event.repository.name }}-${{ matrix.name }}
+
+      # Xcode calls whatever CC/CXX name, so these wrappers hand each compile to
+      # ccache with Xcode's real clang. The sloppiness list is what Xcode builds
+      # need for any hits at all (index store, modules, PCH, file times); the
+      # base dir makes the cache survive the runner's checkout path.
+      - name: ccache wrappers for Xcode (iOS)
+        if: matrix.ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/ccache-xcode"; mkdir -p "$dir"
+          for t in clang clang++; do
+            cat > "$dir/$t" <<EOF
+          #!/bin/sh
+          export CCACHE_SLOPPINESS=clang_index_store,file_stat_matches,include_file_ctime,include_file_mtime,ivfsoverlay,modules,pch_defines,system_headers,time_macros
+          export CCACHE_BASEDIR="$GITHUB_WORKSPACE"
+          exec ccache "$(xcrun -f $t)" "\$@"
+          EOF
+            chmod +x "$dir/$t"
+          done
+          cat "$dir/clang++"
+          echo "CCACHE_XCODE=$dir" >> "$GITHUB_ENV"
 
       - name: Prebuild
         if: inputs.prebuild != ''
@@ -179,6 +200,11 @@ jobs:
         run: >-
           cmake -B build -G Xcode
           -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
+          "-DCMAKE_XCODE_ATTRIBUTE_CC=$CCACHE_XCODE/clang"
+          "-DCMAKE_XCODE_ATTRIBUTE_CXX=$CCACHE_XCODE/clang++"
+          "-DCMAKE_XCODE_ATTRIBUTE_LD=$(xcrun -f clang)"
+          "-DCMAKE_XCODE_ATTRIBUTE_LDPLUSPLUS=$(xcrun -f clang++)"
+          -DCMAKE_XCODE_ATTRIBUTE_COMPILER_INDEX_STORE_ENABLE=NO
           ${{ inputs.cmake-args }}
 
       # ── Build ──
