@@ -25,11 +25,11 @@ set -uo pipefail
 # One row per piece (the name its bundles carry). Columns: piece | repo |
 # Mac artifact(s, first kept one wins) | Linux | Windows; - for none.
 PIECES='
-Consort            | Enkerli/music-suite               | consort-macos                                                   | consort-linux                   | -
+Consort            | Enkerli/mtilt-suite               | consort-macos                                                   | consort-linux                   | -
 Cushion            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | -                               | -
 DrawnQurve         | Enkerli/DrawnQurve                | DrawnQurve-macOS-bundles,DrawnQurve-macOS                       | DrawnQurve-Linux                | DrawnQurve-Windows
 Flue               | Enkerli/Flue                      | Flue-macOS-bundles,Flue-macOS                                   | Flue-Linux                      | Flue-Windows
-GloriArp           | Enkerli/music-suite               | gloriarp-macos                                                  | gloriarp-linux                  | -
+GloriArp           | Enkerli/mtilt-suite               | gloriarp-macos                                                  | gloriarp-linux                  | -
 MIDIcurator        | Enkerli/midicurator-plugin        | midicurator-plugin-macOS-bundles,midicurator-plugin-macOS       | midicurator-plugin-Linux        | midicurator-plugin-Windows
 PitchFold          | Enkerli/PitchFold                 | PitchFold-macOS-bundles,PitchFold-macOS                         | PitchFold-Linux                 | PitchFold-Windows
 Progression Studio | Enkerli/progression-studio-plugin | progression-studio-plugin-macOS-bundles,progression-studio-plugin-macOS | progression-studio-plugin-Linux | progression-studio-plugin-Windows
