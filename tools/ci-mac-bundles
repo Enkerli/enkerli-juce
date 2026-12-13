@@ -1,76 +1,9 @@
 #!/bin/bash
-# ci-mac-bundles — download the newest Mac build of every suite piece that CI
-# keeps on main, unpacked into one folder that make-pkg (or a look in Finder)
-# can use. Needs gh, signed in (`gh auth login`), or GH_TOKEN in CI.
+# ci-mac-bundles — the Mac case of ci-builds, kept under its old name:
 #
-#   ci-mac-bundles DIR              all pieces into DIR (made if missing)
-#   ci-mac-bundles DIR Flue Vane    only those (repo names as in PIECES)
+#   ci-mac-bundles DIR              every piece's newest Mac build into DIR
+#   ci-mac-bundles DIR Flue Vane    only those (piece, repo or artifact names)
 #   ci-mac-bundles --branch B DIR   another branch than main
 #
-# The JUCE repos keep "<repo>-macOS-bundles" (ditto zips, since Dec 12 2026);
-# for a repo whose newest kept build predates that, the plain "<repo>-macOS"
-# download is used, and make-pkg gives its binaries back their executable bit.
-# CI keeps these for 14 days: a piece with nothing left is skipped and named.
-# DIR/SOURCES.txt records which run and commit each piece came from.
-set -uo pipefail
-
-# repo  artifact  plain-fallback (- for none)
-PIECES="
-Enkerli/Flue                       Flue-macOS-bundles                       Flue-macOS
-Enkerli/workspace-plugin           workspace-plugin-macOS-bundles           workspace-plugin-macOS
-Enkerli/PitchFold                  PitchFold-macOS-bundles                  PitchFold-macOS
-Enkerli/DrawnQurve                 DrawnQurve-macOS-bundles                 DrawnQurve-macOS
-Enkerli/Vane                       Vane-macOS-bundles                       Vane-macOS
-Enkerli/midicurator-plugin         midicurator-plugin-macOS-bundles         midicurator-plugin-macOS
-Enkerli/progression-studio-plugin  progression-studio-plugin-macOS-bundles  progression-studio-plugin-macOS
-Enkerli/rhythm_pattern_explorer    rhythm_pattern_explorer-macOS-bundles    rhythm_pattern_explorer-macOS
-Enkerli/rnd-companion              rnd-companion-macOS-bundles              rnd-companion-macOS
-Enkerli/mtilt-suite                consort-macos                            -
-Enkerli/mtilt-suite                gloriarp-macos                           -
-Enkerli/twirl-dpf                  twirl-macos                              -
-"
-
-die() { printf 'ci-mac-bundles: %s\n' "$*" >&2; exit 1; }
-BRANCH=main
-[ "${1:-}" = --branch ] && { BRANCH="$2"; shift 2; }
-OUT="${1:-}"; [ -n "$OUT" ] || die "name a folder (see the top of this file)"; shift
-command -v gh >/dev/null || die "gh not found (brew install gh, then gh auth login)"
-mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
-SRC="$OUT/SOURCES.txt"; : > "$SRC"
-
-# newest artifact by that name, from BRANCH, not expired: "id run sha date"
-latest() {
-  gh api "repos/$1/actions/artifacts?name=$2&per_page=50" -q \
-    "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$BRANCH\")][0]
-     | select(. != null) | \"\(.id) \(.workflow_run.id) \(.workflow_run.head_sha[0:7]) \(.created_at)\"" 2>/dev/null \
-    | grep -E '^[0-9]+ [0-9]+ ' | head -1
-}
-unpack() {   # zip dest
-  if command -v ditto >/dev/null; then ditto -x -k "$1" "$2"; else unzip -q -o "$1" -d "$2"; fi
-}
-
-missing=()
-while read -r repo art plain; do
-  [ -n "$repo" ] || continue
-  if [ $# -gt 0 ]; then
-    want=0; for w in "$@"; do case "${repo#*/} $art" in "$w "*|*" $w"*) want=1 ;; esac; done
-    [ "$want" = 1 ] || continue
-  fi
-  used="$art"; info="$(latest "$repo" "$art")"
-  if [ -z "$info" ] && [ "$plain" != - ]; then used="$plain"; info="$(latest "$repo" "$plain")"; fi
-  if [ -z "$info" ]; then missing+=("$repo ($art)"); continue; fi
-  read -r id run sha when <<< "$info"
-  dest="$OUT/$used"; rm -rf "$dest"; mkdir -p "$dest"
-  if ! gh api "repos/$repo/actions/artifacts/$id/zip" > "$dest.zip"; then
-    rm -rf "$dest.zip" "$dest"; missing+=("$repo ($used: download failed)"); continue
-  fi
-  unpack "$dest.zip" "$dest" && rm -f "$dest.zip"
-  for z in "$dest"/*.zip; do [ -e "$z" ] && unpack "$z" "$dest" && rm -f "$z"; done
-  printf '%-34s %-42s run %s, %s, %s\n' "$repo" "$used" "$run" "$sha" "$when" | tee -a "$SRC"
-done <<< "$PIECES"
-
-if [ ${#missing[@]} -gt 0 ]; then
-  printf '\nNothing kept on %s for:\n' "$BRANCH" >&2
-  printf '  %s\n' "${missing[@]}" >&2
-  printf 'A new run brings it back, for example: gh workflow run ci.yml -R Enkerli/Flue\n' >&2
-fi
+# The list of pieces and where CI keeps them lives in ci-builds.
+exec "$(dirname "$0")/ci-builds" --platform mac "$@"

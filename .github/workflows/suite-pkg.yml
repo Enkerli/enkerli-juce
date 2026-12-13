@@ -1,11 +1,13 @@
-# Builds "MTILT Suite.pkg" from the newest Mac build each suite piece keeps
-# in CI (tools/ci-mac-bundles), with tools/make-pkg. Run it from the Actions
-# tab or with `gh workflow run suite-pkg.yml -R Enkerli/enkerli-juce`; it also
-# runs when either tool or this file changes on main.
+# Builds the Mac installers from the newest Mac build each suite piece keeps
+# in CI (tools/ci-builds), with tools/make-pkg: "MTILT Suite.pkg" with every
+# piece, and one package per piece ("Flue.pkg", "Vane FX.pkg", ...), each its
+# own artifact. Run it from the Actions tab or with
+# `gh workflow run suite-pkg.yml -R Enkerli/enkerli-juce`; it also runs when
+# a tool it uses or this file changes on main.
 #
 # Signing and notarization switch on by themselves once these repo secrets
 # exist (Settings > Secrets and variables > Actions), and are skipped until
-# then, leaving an unsigned package:
+# then, leaving unsigned packages:
 #   MACOS_CERTS_P12       base64 of one .p12 holding the Developer ID Application
 #                         and Developer ID Installer certificates with their keys
 #   MACOS_CERTS_PASSWORD  that .p12's password
@@ -14,7 +16,7 @@
 #   NOTARY_ISSUER_ID      the issuer ID shown above the keys list
 # Reading other repos' builds needs no secret: they are public, and the
 # workflow's own token can read their artifacts.
-name: Suite installer (Mac)
+name: Installers (Mac)
 
 on:
   workflow_dispatch:
@@ -22,6 +24,7 @@ on:
     branches: [main]
     paths:
       - tools/make-pkg
+      - tools/ci-builds
       - tools/ci-mac-bundles
       - .github/workflows/suite-pkg.yml
 
@@ -30,20 +33,56 @@ permissions:
   actions: read
 
 jobs:
+  # The pieces, from ci-builds' table, with the whole suite first.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      pieces: ${{ steps.list.outputs.pieces }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: echo "pieces=$(tools/ci-builds --list --platform mac | jq -c '["MTILT Suite"] + .')" >> "$GITHUB_OUTPUT"
+
   pkg:
+    name: ${{ matrix.piece }}
+    needs: plan
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        piece: ${{ fromJSON(needs.plan.outputs.pieces) }}
     env:
+      PIECE: ${{ matrix.piece }}
       GH_TOKEN: ${{ github.token }}
       HAS_SIGNING: ${{ secrets.MACOS_CERTS_P12 != '' }}
       HAS_NOTARY: ${{ secrets.NOTARY_KEY_P8 != '' }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fetch the suite's Mac builds
-        run: tools/ci-mac-bundles bundles
+      # A piece whose builds CI no longer keeps (14 days) is skipped with a
+      # warning rather than failing the run; a new run of its repo brings it back.
+      - name: Fetch the Mac builds
+        id: fetch
+        run: |
+          set -euo pipefail
+          if [ "$PIECE" = "MTILT Suite" ]; then
+            tools/ci-builds --platform mac bundles
+            only=()
+            echo "slug=mtilt-suite" >> "$GITHUB_OUTPUT"
+          else
+            tools/ci-builds --platform mac bundles "$PIECE"
+            only=(--only "$PIECE")
+            echo "slug=$(printf '%s' "$PIECE" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/-$//')" >> "$GITHUB_OUTPUT"
+          fi
+          if tools/make-pkg --dry-run ${only[@]+"${only[@]}"} bundles; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=$PIECE::no Mac build of $PIECE is kept on main; skipped"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Signing keychain
-        if: env.HAS_SIGNING == 'true'
+        if: steps.fetch.outputs.ok == 'true' && env.HAS_SIGNING == 'true'
         env:
           P12: ${{ secrets.MACOS_CERTS_P12 }}
           P12_PASSWORD: ${{ secrets.MACOS_CERTS_PASSWORD }}
@@ -67,7 +106,7 @@ jobs:
           { echo "SIGN_KEYCHAIN=$KC"; echo "APP_IDENTITY=$app"; echo "INSTALLER_IDENTITY=$inst"; } >> "$GITHUB_ENV"
 
       - name: Notarization key
-        if: env.HAS_SIGNING == 'true' && env.HAS_NOTARY == 'true'
+        if: steps.fetch.outputs.ok == 'true' && env.HAS_SIGNING == 'true' && env.HAS_NOTARY == 'true'
         env:
           KEY: ${{ secrets.NOTARY_KEY_P8 }}
         run: |
@@ -75,12 +114,14 @@ jobs:
           echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
 
       - name: Build the package
+        if: steps.fetch.outputs.ok == 'true'
         env:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
           set -euo pipefail
-          args=(--version "$(date -u +%Y.%m.%d).${{ github.run_number }}" -o "dist/MTILT Suite.pkg")
+          args=(--version "$(date -u +%Y.%m.%d).${{ github.run_number }}" --title "$PIECE" -o "dist/$PIECE.pkg")
+          [ "$PIECE" = "MTILT Suite" ] || args+=(--only "$PIECE")
           if [ -n "${APP_IDENTITY:-}" ]; then
             args+=(--app-identity "$APP_IDENTITY" --installer-identity "$INSTALLER_IDENTITY" --keychain "$SIGN_KEYCHAIN")
           fi
@@ -91,9 +132,10 @@ jobs:
           cp bundles/SOURCES.txt dist/
 
       - name: Upload the package
+        if: steps.fetch.outputs.ok == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: mtilt-suite-pkg
+          name: ${{ steps.fetch.outputs.slug }}-mac-pkg
           retention-days: 30
           path: dist/
 

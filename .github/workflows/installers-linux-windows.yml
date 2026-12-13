@@ -1,0 +1,159 @@
+# Builds the Linux and Windows installers from the newest builds each suite
+# piece keeps in CI (tools/ci-builds): one for the whole MTILT Suite and one
+# per piece, each its own artifact.
+#   Linux:   tools/make-linux   -> a .deb (Debian, Ubuntu) and a .tar.gz with install.sh
+#   Windows: tools/make-windows -> an Inno Setup setup.exe (unsigned for now)
+# Run it from the Actions tab or with
+# `gh workflow run installers-linux-windows.yml -R Enkerli/enkerli-juce`;
+# it also runs when a tool it uses or this file changes on main.
+# Pieces with no build for a platform (the DPF pieces have no Windows build
+# yet) are skipped with a warning.
+name: Installers (Linux, Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - tools/make-linux
+      - tools/make-windows
+      - tools/ci-builds
+      - .github/workflows/installers-linux-windows.yml
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      linux: ${{ steps.list.outputs.linux }}
+      windows: ${{ steps.list.outputs.windows }}
+      version: ${{ steps.list.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: |
+          echo "linux=$(tools/ci-builds --list --platform linux | jq -c '["MTILT Suite"] + .')" >> "$GITHUB_OUTPUT"
+          echo "windows=$(tools/ci-builds --list --platform windows | jq -c '["MTILT Suite"] + .')" >> "$GITHUB_OUTPUT"
+          echo "version=$(date -u +%Y.%m.%d).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Linux ${{ matrix.piece }}
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        piece: ${{ fromJSON(needs.plan.outputs.linux) }}
+    env:
+      PIECE: ${{ matrix.piece }}
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the Linux builds
+        id: fetch
+        run: |
+          set -euo pipefail
+          if [ "$PIECE" = "MTILT Suite" ]; then
+            tools/ci-builds --platform linux builds; only=(); slug=mtilt-suite
+          else
+            tools/ci-builds --platform linux builds "$PIECE"; only=(--only "$PIECE")
+            slug="$(printf '%s' "$PIECE" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/-$//')"
+          fi
+          echo "slug=$slug" >> "$GITHUB_OUTPUT"
+          find builds -maxdepth 6 | sort | head -200
+          if tools/make-linux --dry-run ${only[@]+"${only[@]}"} builds; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=$PIECE::no Linux build of $PIECE is kept on main; skipped"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build the .deb and tarball
+        if: steps.fetch.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          args=(--version "$VERSION" --title "$PIECE" -o dist)
+          [ "$PIECE" = "MTILT Suite" ] || args+=(--only "$PIECE")
+          tools/make-linux "${args[@]}" builds
+          cp builds/SOURCES.txt dist/
+          for d in dist/*.deb; do echo "== $d"; dpkg-deb --info "$d" | sed -n '/Package:/,$p'; dpkg-deb --contents "$d" | awk '{print $NF}'; done
+      - name: Check the .deb installs
+        if: steps.fetch.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ./dist/*.deb
+          dpkg -L "$(dpkg-deb -f dist/*.deb Package)" | head -50
+      - uses: actions/upload-artifact@v4
+        if: steps.fetch.outputs.ok == 'true'
+        with:
+          name: ${{ steps.fetch.outputs.slug }}-linux
+          retention-days: 30
+          path: dist/
+
+  windows:
+    name: Windows ${{ matrix.piece }}
+    needs: plan
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        piece: ${{ fromJSON(needs.plan.outputs.windows) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PIECE: ${{ matrix.piece }}
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the Windows builds
+        id: fetch
+        run: |
+          set -euo pipefail
+          if [ "$PIECE" = "MTILT Suite" ]; then
+            tools/ci-builds --platform windows builds; only=(); slug=mtilt-suite
+          else
+            tools/ci-builds --platform windows builds "$PIECE"; only=(--only "$PIECE")
+            slug="$(printf '%s' "$PIECE" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/-$//')"
+          fi
+          echo "slug=$slug" >> "$GITHUB_OUTPUT"
+          find builds -maxdepth 6 | sort | head -200
+          if tools/make-windows --dry-run ${only[@]+"${only[@]}"} builds; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=$PIECE::no Windows build of $PIECE is kept on main; skipped"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Inno Setup
+        if: steps.fetch.outputs.ok == 'true'
+        run: |
+          [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup -y --no-progress
+      - name: Build the setup.exe
+        if: steps.fetch.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          args=(--version "$VERSION" --title "$PIECE" -o dist)
+          [ "$PIECE" = "MTILT Suite" ] || args+=(--only "$PIECE")
+          tools/make-windows "${args[@]}" builds
+          cp builds/SOURCES.txt dist/
+          ls -la dist
+      - name: Check the setup.exe installs
+        if: steps.fetch.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          exe="$(ls dist/*-setup.exe)"
+          "$exe" //VERYSILENT //SUPPRESSMSGBOXES //NORESTART //LOG="$(cygpath -w "$RUNNER_TEMP/setup.log")"
+          ls "/c/Program Files/Common Files/VST3" "/c/Program Files/Common Files/CLAP" "/c/Program Files/Enkerli" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: steps.fetch.outputs.ok == 'true'
+        with:
+          name: ${{ steps.fetch.outputs.slug }}-windows
+          retention-days: 30
+          path: |
+            dist/*.exe
+            dist/SOURCES.txt

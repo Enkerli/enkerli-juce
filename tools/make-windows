@@ -1,0 +1,187 @@
+#!/bin/bash
+# make-windows — wrap the suite's Windows builds (VST3, CLAP, standalone
+# apps) into an Inno Setup installer, for the whole suite or, with --only,
+# one piece. Runs in Git Bash on Windows (as in CI), with Inno Setup 6.
+#
+#   make-windows DIR...                     MTILT Suite: every piece found in DIR...
+#   make-windows --only Flue DIR...         Flue alone
+#   make-windows --dry-run [--only …] DIR…  list what would go in, build nothing
+#                                           (also on Mac or Linux)
+#   make-windows --iss-only …               write the .iss script, don't compile it
+#
+# Other options:
+#   --only NAME        only that piece ("Vane FX"); repeat for more
+#   --title NAME       default MTILT Suite, or the piece's name with one --only
+#   --version X        default: today, as YYYY.MM.DD (up to four numbers)
+#   -o, --output DIR   default: dist
+#   --iscc PATH        Inno Setup's compiler, if not in its usual place
+#
+# DIR is searched at any depth for *.vst3 (JUCE's bundle folder), *.clap, and
+# a standalone app: <piece>.exe next to the plug-ins' piece names, with any
+# .dll beside it.
+#
+# What comes out: <piece>-<version>-windows-x64-setup.exe (mtilt-suite-… for
+# the whole suite). Its Components page lists each piece with VST3, CLAP and
+# App under it, all ticked. VST3 goes to C:\Program Files\Common Files\VST3,
+# CLAP to ...\Common Files\CLAP, apps to C:\Program Files\Enkerli\<piece> with
+# a Start menu entry under MTILT Suite; it asks for administrator rights.
+# The suite's and a piece's installers put the same files in the same places,
+# so either can update the other's (each keeps its own uninstaller).
+#
+# Unsigned for now: Windows SmartScreen shows "Windows protected your PC"
+# until the installer is signed (More info, then Run anyway).
+set -euo pipefail
+
+RETIRED=("Consort Next")
+die() { printf 'make-windows: %s\n' "$*" >&2; exit 1; }
+say() { printf '== %s\n' "$*"; }
+slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//'; }
+ident() { slug "$1" | tr '-' '_'; }
+winpath() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+
+OUT="dist" TITLE="" VERSION="$(date +%Y.%m.%d)" DRY=0 ISSONLY=0 ISCC="" DIRS=() ONLY=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o|--output) OUT="$2"; shift ;;
+    --title) TITLE="$2"; shift ;;
+    --only) ONLY+=("$2"); shift ;;
+    --version) VERSION="$2"; shift ;;
+    --iscc) ISCC="$2"; shift ;;
+    --dry-run) DRY=1 ;;
+    --iss-only) ISSONLY=1 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $1 (see --help)" ;;
+    *) DIRS+=("$1") ;;
+  esac
+  shift
+done
+[ ${#DIRS[@]} -gt 0 ] || die "name at least one folder of builds (see --help)"
+printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}$' || die "--version must be up to four numbers (2026.12.13.4)"
+SUITE=1
+if [ ${#ONLY[@]} -gt 0 ]; then SUITE=0; fi
+if [ -z "$TITLE" ]; then
+  if [ ${#ONLY[@]} -eq 1 ]; then TITLE="${ONLY[0]}"; else TITLE="MTILT Suite"; fi
+fi
+lc() { printf "%s" "$1" | tr "[:upper:]" "[:lower:]"; }
+wanted() {
+  local r o
+  for r in "${RETIRED[@]}"; do [ "$1" = "$r" ] && return 1; done
+  [ ${#ONLY[@]} -eq 0 ] && return 0
+  for o in "${ONLY[@]}"; do [ "$(lc "$1")" = "$(lc "$o")" ] && return 0; done   # twirl.clap is Twirl
+  return 1
+}
+
+# ── Find the builds: piece<TAB>format<TAB>path ────────────────────────────
+LIST="$(mktemp)"; trap 'rm -f "$LIST" "$LIST.plug" "$LIST.app"' EXIT
+# Inno Setup reads source paths from the .iss's folder, so make them absolute.
+for i in "${!DIRS[@]}"; do
+  [ -d "${DIRS[$i]}" ] || die "no folder ${DIRS[$i]}"
+  DIRS[$i]="$(cd "${DIRS[$i]}" && pwd)"
+done
+for d in "${DIRS[@]}"; do
+  find "$d" \( -name '*.vst3' -o -name '*.clap' \) -prune -print
+done | while IFS= read -r b; do
+  base="$(basename "$b")"; piece="${base%.*}"
+  case "$base" in *.vst3) fmt=vst3 ;; *.clap) fmt=clap ;; esac
+  if wanted "$piece"; then printf '%s\t%s\t%s\n' "$piece" "$fmt" "$b"; fi
+done > "$LIST.plug"
+for d in "${DIRS[@]}"; do
+  find "$d" \( -name '*.vst3' -o -name '*.clap' \) -prune -o -type f -name '*.exe' -print
+done | while IFS= read -r f; do
+  name="$(basename "$f" .exe)"
+  if cut -f1 "$LIST.plug" | grep -qxF -- "$name"; then printf '%s\t%s\t%s\n' "$name" app "$f"; fi
+done > "$LIST.app"
+# One build per piece and format: a Release build wins over a Debug one.
+cat "$LIST.plug" "$LIST.app" | awk -F'\t' '{ print ($3 ~ /\/Debug\//) "\t" $0 }' \
+  | sort -t "$(printf '\t')" -k2,2f -k3,3 -k1,1n | cut -f2- | awk -F'\t' '!seen[$1 FS $2]++' > "$LIST"
+[ -s "$LIST" ] || die "no .vst3 or .clap found in ${DIRS[*]}${ONLY[0]:+ for ${ONLY[*]}}"
+
+say "$TITLE $VERSION, $(wc -l < "$LIST" | tr -d ' ') builds:"
+awk -F'\t' '{printf "   %-24s %-5s %s\n", $1, $2, $3}' "$LIST"
+[ "$DRY" = 1 ] && exit 0
+
+mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
+if [ "$SUITE" = 1 ]; then base="mtilt-suite"; appid="com.enkerli.suite"
+else base="$(slug "$TITLE")"; appid="com.enkerli.suite.$base"; fi
+name="$base-$VERSION-windows-x64-setup"
+ISS="$OUT/$base.iss"
+q() { printf '%s' "$1" | sed 's/"/""/g'; }   # Inno strings double their quotes
+
+fmt_title() { case "$1" in vst3) echo "VST3" ;; clap) echo "CLAP" ;; app) echo "Standalone app" ;; esac; }
+{
+  cat <<ISS
+; Written by make-windows; compile with Inno Setup 6 (ISCC).
+[Setup]
+AppId=$appid
+AppName=$TITLE
+AppVersion=$VERSION
+AppVerName=$TITLE $VERSION
+AppPublisher=Enkerli
+DefaultDirName={commonpf64}\\Enkerli\\$TITLE
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+UninstallDisplayName=$TITLE
+OutputDir=$(winpath "$OUT")
+OutputBaseFilename=$name
+Compression=lzma2
+SolidCompression=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=admin
+WizardStyle=modern
+VersionInfoVersion=$VERSION
+VersionInfoCompany=Enkerli
+VersionInfoProductName=$TITLE
+
+[Types]
+Name: "full"; Description: "Everything"
+Name: "custom"; Description: "Choose what to install"; Flags: iscustom
+
+[Components]
+ISS
+  prev=""
+  while IFS="$(printf '\t')" read -r piece fmt src; do
+    id="$(ident "$piece")"
+    if [ "$id" != "$prev" ]; then
+      printf 'Name: "%s"; Description: "%s"; Types: full custom\n' "$id" "$(q "$piece")"; prev="$id"
+    fi
+    printf 'Name: "%s\\%s"; Description: "%s"; Types: full custom\n' "$id" "$fmt" "$(fmt_title "$fmt")"
+  done < "$LIST"
+  printf '\n[Files]\n'
+  while IFS="$(printf '\t')" read -r piece fmt src; do
+    id="$(ident "$piece")"; w="$(winpath "$src")"
+    case "$fmt" in
+      vst3)
+        if [ -d "$src" ]; then
+          printf 'Source: "%s\\*"; DestDir: "{commoncf64}\\VST3\\%s.vst3"; Components: %s\\vst3; Flags: ignoreversion recursesubdirs createallsubdirs\n' "$(q "$w")" "$(q "$piece")" "$id"
+        else
+          printf 'Source: "%s"; DestDir: "{commoncf64}\\VST3"; Components: %s\\vst3; Flags: ignoreversion\n' "$(q "$w")" "$id"
+        fi ;;
+      clap)
+        printf 'Source: "%s"; DestDir: "{commoncf64}\\CLAP"; Components: %s\\clap; Flags: ignoreversion\n' "$(q "$w")" "$id" ;;
+      app)
+        printf 'Source: "%s"; DestDir: "{commonpf64}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$w")" "$(q "$piece")" "$id"
+        for dll in "$(dirname "$src")"/*.dll; do
+          [ -e "$dll" ] || continue
+          printf 'Source: "%s"; DestDir: "{commonpf64}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$(winpath "$dll")")" "$(q "$piece")" "$id"
+        done ;;
+    esac
+  done < "$LIST"
+  printf '\n[Icons]\n'
+  while IFS="$(printf '\t')" read -r piece fmt src; do
+    [ "$fmt" = app ] || continue
+    id="$(ident "$piece")"
+    printf 'Name: "{commonprograms}\\MTILT Suite\\%s"; Filename: "{commonpf64}\\Enkerli\\%s\\%s.exe"; Components: %s\\app\n' "$(q "$piece")" "$(q "$piece")" "$(q "$piece")" "$id"
+  done < "$LIST"
+} > "$ISS"
+say "wrote $ISS"
+[ "$ISSONLY" = 1 ] && exit 0
+
+if [ -z "$ISCC" ]; then
+  for c in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe" "$(command -v iscc 2>/dev/null || true)"; do
+    if [ -n "$c" ] && [ -x "$c" ]; then ISCC="$c"; break; fi
+  done
+fi
+[ -n "$ISCC" ] || die "Inno Setup 6 not found (choco install innosetup, or --iscc PATH)"
+MSYS2_ARG_CONV_EXCL="*" "$ISCC" /Q "$(winpath "$ISS")"
+say "built $name.exe ($(du -h "$OUT/$name.exe" | cut -f1 | tr -d ' '))"
