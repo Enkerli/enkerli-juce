@@ -85,7 +85,9 @@ latest() {
     | grep -E '^[0-9]+ [0-9]+ ' | head -1
 }
 unpack() {   # zip dest
-  if command -v ditto >/dev/null; then ditto -x -k "$1" "$2"; else unzip -q -o "$1" -d "$2"; fi
+  if command -v ditto >/dev/null; then ditto -x -k "$1" "$2"
+  elif command -v unzip >/dev/null; then unzip -q -o "$1" -d "$2"
+  else 7z x -y -bd -o"$2" "$1" >/dev/null; fi
 }
 
 # Which (repo, artifact list) pairs to fetch, once each.
