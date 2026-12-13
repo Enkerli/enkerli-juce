@@ -1,0 +1,132 @@
+#!/bin/bash
+# ci-builds — download the newest CI build of the suite's pieces for one
+# platform, unpacked into one folder that an installer tool (make-pkg,
+# make-linux, make-windows) or a look in a file browser can use. Needs gh,
+# signed in (`gh auth login`), or GH_TOKEN in CI.
+#
+#   ci-builds [--platform mac|linux|windows] DIR          every piece into DIR
+#   ci-builds [--platform P] DIR Flue "Vane FX"           only those pieces
+#   ci-builds [--platform P] --branch B DIR ...           another branch than main
+#   ci-builds --list [--platform P]                       the pieces as a JSON array
+#                                                         (for a CI matrix)
+#
+# A name after DIR can be a piece ("Vane FX"), a repo ("Vane") or an
+# artifact name; asking for one piece downloads the whole artifact it comes
+# in (Vane's holds Vane, Vane FX and Cushion), and the installer tools pick
+# the piece out with --only. The default platform is mac.
+#
+# Each artifact lands in DIR/<artifact>, zips inside it unpacked (the Mac
+# ones are ditto zips that keep modes). CI keeps these for 14 days: a piece
+# with nothing left is skipped and named, and the exit status stays 0 so a
+# CI job can decide what that means. DIR/SOURCES.txt records which run and
+# commit each artifact came from.
+set -uo pipefail
+
+# One row per piece (the name its bundles carry). Columns: piece | repo |
+# Mac artifact(s, first kept one wins) | Linux | Windows; - for none.
+PIECES='
+Consort            | Enkerli/music-suite               | consort-macos                                                   | consort-linux                   | -
+Cushion            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
+DrawnQurve         | Enkerli/DrawnQurve                | DrawnQurve-macOS-bundles,DrawnQurve-macOS                       | DrawnQurve-Linux                | DrawnQurve-Windows
+Flue               | Enkerli/Flue                      | Flue-macOS-bundles,Flue-macOS                                   | Flue-Linux                      | Flue-Windows
+GloriArp           | Enkerli/music-suite               | gloriarp-macos                                                  | gloriarp-linux                  | -
+MIDIcurator        | Enkerli/midicurator-plugin        | midicurator-plugin-macOS-bundles,midicurator-plugin-macOS       | midicurator-plugin-Linux        | midicurator-plugin-Windows
+PitchFold          | Enkerli/PitchFold                 | PitchFold-macOS-bundles,PitchFold-macOS                         | PitchFold-Linux                 | PitchFold-Windows
+Progression Studio | Enkerli/progression-studio-plugin | progression-studio-plugin-macOS-bundles,progression-studio-plugin-macOS | progression-studio-plugin-Linux | progression-studio-plugin-Windows
+RND Companion      | Enkerli/rnd-companion             | rnd-companion-macOS-bundles,rnd-companion-macOS                 | rnd-companion-Linux             | rnd-companion-Windows
+Serpe              | Enkerli/rhythm_pattern_explorer   | rhythm_pattern_explorer-macOS-bundles,rhythm_pattern_explorer-macOS | rhythm_pattern_explorer-Linux | rhythm_pattern_explorer-Windows
+Suite Workspace    | Enkerli/workspace-plugin          | workspace-plugin-macOS-bundles,workspace-plugin-macOS           | workspace-plugin-Linux          | workspace-plugin-Windows
+Twirl              | Enkerli/twirl-dpf                 | twirl-macos                                                     | twirl-linux                     | -
+Vane               | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
+Vane FX            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
+'
+
+die() { printf 'ci-builds: %s\n' "$*" >&2; exit 1; }
+trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+
+PLATFORM=mac BRANCH=main LIST=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --platform) PLATFORM="$2"; shift 2 ;;
+    --branch) BRANCH="$2"; shift 2 ;;
+    --list) LIST=1; shift ;;
+    -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $1 (see --help)" ;;
+    *) break ;;
+  esac
+done
+case "$PLATFORM" in mac) COL=3 ;; linux) COL=4 ;; windows) COL=5 ;; *) die "platform is mac, linux or windows" ;; esac
+
+# rows for this platform: piece<TAB>repo<TAB>artifacts
+rows() {
+  printf '%s\n' "$PIECES" | while IFS='|' read -r c1 c2 c3 c4 c5; do
+    [ -n "$(trim "$c1")" ] || continue
+    case $COL in 3) a="$c3" ;; 4) a="$c4" ;; 5) a="$c5" ;; esac
+    a="$(trim "$a")"; [ "$a" = - ] && continue
+    printf '%s\t%s\t%s\n' "$(trim "$c1")" "$(trim "$c2")" "$a"
+  done
+}
+
+if [ "$LIST" = 1 ]; then
+  rows | cut -f1 | awk 'BEGIN{printf "["} {gsub(/"/,"\\\""); printf "%s\"%s\"", (NR>1?",":""), $0} END{print "]"}'
+  exit 0
+fi
+
+OUT="${1:-}"; [ -n "$OUT" ] || die "name a folder (see --help)"; shift
+command -v gh >/dev/null || die "gh not found (brew install gh, then gh auth login)"
+mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
+SRC="$OUT/SOURCES.txt"; : > "$SRC"
+
+# newest artifact by that name, from BRANCH, not expired: "id run sha date"
+latest() {
+  gh api "repos/$1/actions/artifacts?name=$2&per_page=50" -q \
+    "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$BRANCH\")][0]
+     | select(. != null) | \"\(.id) \(.workflow_run.id) \(.workflow_run.head_sha[0:7]) \(.created_at)\"" 2>/dev/null \
+    | grep -E '^[0-9]+ [0-9]+ ' | head -1
+}
+unpack() {   # zip dest
+  if command -v ditto >/dev/null; then ditto -x -k "$1" "$2"; else unzip -q -o "$1" -d "$2"; fi
+}
+
+# Which (repo, artifact list) pairs to fetch, once each.
+WANT="$(mktemp)"; trap 'rm -f "$WANT"' EXIT
+rows | while IFS="$(printf '\t')" read -r piece repo arts; do
+  if [ $# -gt 0 ]; then
+    hit=0
+    for w in "$@"; do
+      [ "$w" = "$piece" ] || [ "$w" = "${repo#*/}" ] && hit=1
+      case ",$arts," in *",$w,"*) hit=1 ;; esac
+    done
+    [ "$hit" = 1 ] || continue
+  fi
+  printf '%s\t%s\n' "$repo" "$arts"
+done | awk '!seen[$0]++' > "$WANT"
+[ -s "$WANT" ] || die "no piece by that name for $PLATFORM: $*"
+
+missing=()
+while IFS="$(printf '\t')" read -r repo arts; do
+  used="" info=""
+  IFS=, read -r -a cands <<< "$arts"
+  for a in "${cands[@]}"; do
+    info="$(latest "$repo" "$a")"; if [ -n "$info" ]; then used="$a"; break; fi
+  done
+  if [ -z "$info" ]; then missing+=("$repo (${cands[0]})"); continue; fi
+  read -r id run sha when <<< "$info"
+  dest="$OUT/$used"; rm -rf "$dest"; mkdir -p "$dest"
+  if ! gh api "repos/$repo/actions/artifacts/$id/zip" > "$dest.zip"; then
+    rm -rf "$dest.zip" "$dest"; missing+=("$repo ($used: download failed)"); continue
+  fi
+  unpack "$dest.zip" "$dest" && rm -f "$dest.zip"
+  # Mac bundles come as ditto zips inside the artifact; unpack those too.
+  if [ "$PLATFORM" = mac ]; then
+    for z in "$dest"/*.zip; do [ -e "$z" ] && unpack "$z" "$dest" && rm -f "$z"; done
+  fi
+  printf '%-34s %-42s run %s, %s, %s\n' "$repo" "$used" "$run" "$sha" "$when" | tee -a "$SRC"
+done < "$WANT"
+
+if [ ${#missing[@]} -gt 0 ]; then
+  printf '\nNothing kept on %s for:\n' "$BRANCH" >&2
+  printf '  %s\n' "${missing[@]}" >&2
+  printf 'A new run brings it back, for example: gh workflow run ci.yml -R Enkerli/Flue\n' >&2
+fi
+exit 0
