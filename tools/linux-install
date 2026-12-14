@@ -1,0 +1,133 @@
+#!/bin/bash
+# linux-install — pick MTILT Suite installers from CI and install them on
+# this Linux computer: the whole suite, or one piece or several, in the
+# formats you choose. It takes the newest successful "Installers (Linux,
+# Windows)" run on main, so nothing is built here.
+#
+#   linux-install                        list what's there and ask which pieces
+#                                        and which formats
+#   linux-install flue "vane"            those pieces ("suite" for all of them)
+#   linux-install --formats clap,app flue   only those formats (lv2 vst3 clap app)
+#   linux-install --system flue          for everyone, under /usr/local (sudo)
+#   linux-install --deb flue             the .deb through apt instead (every
+#                                        format, for everyone; asks for sudo)
+#   linux-install --uninstall flue       take them back out (same formats)
+#   linux-install --list                 list what's there and stop
+#   linux-install --keep flue            keep the downloads in ~/.cache/linux-install
+#   linux-install --run ID flue          take that run instead of the newest
+#
+# By default it installs for you alone (no sudo): plug-ins in ~/.lv2, ~/.vst3
+# and ~/.clap, apps in ~/.local with a menu entry. Needs gh, signed in
+# (gh auth status).
+set -euo pipefail
+
+REPO="Enkerli/enkerli-juce"
+WORKFLOW="Installers (Linux, Windows)"
+die() { printf 'linux-install: %s\n' "$*" >&2; exit 1; }
+norm() {
+  local s
+  s="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//;s/-linux$//')"
+  case "$s" in suite|mtilt|all|everything) s="mtilt-suite" ;; esac
+  printf '%s' "$s"
+}
+
+LIST=0 KEEP=0 DEB=0 SYS=0 UN=0 RUN="" FORMATS="" WANT=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list) LIST=1 ;;
+    --keep) KEEP=1 ;;
+    --deb) DEB=1 ;;
+    --system) SYS=1 ;;
+    --uninstall) UN=1 ;;
+    --formats) FORMATS="${2:-}"; shift ;;
+    --formats=*) FORMATS="${1#*=}" ;;
+    --run) RUN="${2:-}"; shift ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $1 (see --help)" ;;
+    *) WANT+=("$1") ;;
+  esac
+  shift
+done
+command -v gh >/dev/null || die "needs gh (sudo apt install gh, then gh auth login)"
+[ "$DEB" = 1 ] && [ -n "$FORMATS" ] && die "--deb installs every format; leave out --formats, or leave out --deb"
+
+if [ -z "$RUN" ]; then
+  RUN="$(gh run list -R "$REPO" -w "$WORKFLOW" -b main -s success -L 1 --json databaseId -q '.[0].databaseId')"
+  [ -n "$RUN" ] || die "no successful \"$WORKFLOW\" run on main"
+fi
+WHEN="$(gh run view "$RUN" -R "$REPO" --json createdAt -q .createdAt | cut -c1-10)"
+NAMES="$(gh api "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" \
+  --jq '.artifacts[] | select(.expired | not) | .name | select(endswith("-linux"))' \
+  | sed 's/-linux$//' | sort | awk '$0=="mtilt-suite"{print; next} {rest=rest $0 "\n"} END{printf "%s", rest}')"
+[ -n "$NAMES" ] || die "run $RUN keeps no installers (they last 30 days); a new run brings them back: gh workflow run installers-linux-windows.yml -R $REPO"
+COUNT="$(printf '%s\n' "$NAMES" | wc -l | tr -d ' ')"
+show() {
+  printf 'Installers from run %s (%s):\n' "$RUN" "$WHEN"
+  printf '%s\n' "$NAMES" | awk '{ printf "  %2d  %s\n", NR, ($0=="mtilt-suite" ? "mtilt-suite  (the whole suite)" : $0) }'
+}
+if [ "$LIST" = 1 ]; then show; exit 0; fi
+
+if [ ${#WANT[@]} -eq 0 ]; then
+  show
+  printf 'Which? Numbers or names, separated by spaces (Enter to stop): '
+  read -r line || true
+  [ -n "$line" ] || exit 0
+  for w in $line; do
+    if printf '%s' "$w" | grep -Eq '^[0-9]+$'; then
+      [ "$w" -ge 1 ] && [ "$w" -le "$COUNT" ] || die "no number $w in the list"
+      WANT+=("$(printf '%s\n' "$NAMES" | sed -n "${w}p")")
+    else
+      WANT+=("$w")
+    fi
+  done
+fi
+PICK=()
+for w in "${WANT[@]}"; do
+  n="$(norm "$w")"
+  printf '%s\n' "$NAMES" | grep -qxF -- "$n" || die "no installer called \"$w\" (linux-install --list shows them)"
+  case " ${PICK[*]-} " in *" $n "*) ;; *) PICK+=("$n") ;; esac
+done
+
+if [ "$DEB" = 0 ] && [ -z "$FORMATS" ] && [ -t 0 ]; then
+  printf 'Formats: lv2 vst3 clap app (Bitwig takes CLAP and VST3).\n'
+  printf 'Which? Enter for all, or type some, e.g. "clap app": '
+  read -r FORMATS || true
+fi
+FORMATS="$(printf '%s' "$FORMATS" | tr ' ' ',' | sed 's/,,*/,/g;s/^,//;s/,$//')"
+
+if [ "$KEEP" = 1 ]; then
+  DIR="$HOME/.cache/linux-install"; mkdir -p "$DIR"
+else
+  DIR="$(mktemp -d "${TMPDIR:-/tmp}/linux-install.XXXXXX")"
+  trap 'rm -rf "$DIR"' EXIT
+fi
+
+for n in "${PICK[@]}"; do
+  rm -rf "${DIR:?}/$n"
+  printf '== %s: downloading\n' "$n"
+  gh run download "$RUN" -R "$REPO" -n "$n-linux" -D "$DIR/$n"
+  if [ "$DEB" = 1 ]; then
+    deb="$(find "$DIR/$n" -maxdepth 1 -name '*.deb' | head -1)"
+    [ -n "$deb" ] || die "no .deb inside $n-linux"
+    if [ "$UN" = 1 ]; then
+      printf '== removing %s (your password, for sudo)\n' "$(dpkg-deb -f "$deb" Package)"
+      sudo apt-get remove -y "$(dpkg-deb -f "$deb" Package)"
+    else
+      printf '== installing %s (your password, for sudo)\n' "$(basename "$deb")"
+      sudo apt-get install -y "$deb"
+    fi
+    continue
+  fi
+  tgz="$(find "$DIR/$n" -maxdepth 1 -name '*-linux-x86_64.tar.gz' | head -1)"
+  [ -n "$tgz" ] || die "no tarball inside $n-linux"
+  tar -C "$DIR/$n" -xzf "$tgz"
+  sh="$(find "$DIR/$n" -mindepth 2 -maxdepth 2 -name install.sh | head -1)"
+  args=(--yes)
+  [ -n "$FORMATS" ] && args+=(--formats "$FORMATS")
+  [ "$UN" = 1 ] && args+=(--uninstall)
+  printf '== %s\n' "$n"
+  if [ "$SYS" = 1 ]; then sudo "$sh" --system "${args[@]}" || printf '   (nothing of %s in those formats)\n' "$n"
+  else "$sh" "${args[@]}" || printf '   (nothing of %s in those formats)\n' "$n"; fi
+done
+[ "$KEEP" = 1 ] && printf 'Kept in %s (the unpacked folders also run without installing)\n' "$DIR"
+printf 'Done. Rescan plug-ins in your host (Bitwig: Settings, Locations, Rescan).\n'
