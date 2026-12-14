@@ -28,10 +28,13 @@
 #       (with the t64 names of Ubuntu 24.04 as alternatives), plus WebKitGTK
 #       and GTK, which the web-view UIs open at run time.
 #   flue-<version>-linux-x86_64.tar.gz
-#       For any distribution: ./install.sh puts the plug-ins in ~/.lv2,
-#       ~/.vst3 and ~/.clap and the app in ~/.local (no sudo);
-#       `sudo ./install.sh --system` uses /usr/local instead;
-#       --uninstall takes either back out.
+#       For any distribution, and portable: unpacked anywhere, the apps run
+#       in place and a host can be pointed at its plug-in folders.
+#       ./install.sh asks (for you or everyone, which formats, which pieces)
+#       and puts the plug-ins in ~/.lv2, ~/.vst3 and ~/.clap and the apps in
+#       ~/.local (no sudo); --system uses /usr/local; --formats, --only,
+#       --yes, --gui (zenity windows), --check (missing libraries) and
+#       --uninstall are in ./install.sh --help.
 # The whole suite's .deb is enkerli-suite: it holds every piece and takes the
 # place of any single-piece package (Conflicts/Replaces/Provides), so either
 # route works and they don't fight over files.
@@ -233,53 +236,219 @@ build_tar() {
   for fmt in lv2 vst3 clap apps; do [ -n "$(ls -A "$dir/$fmt")" ] || rmdir "$dir/$fmt"; done
   cat > "$dir/install.sh" <<'SH'
 #!/bin/sh
-# Installs what this folder holds (see pieces.txt).
-#   ./install.sh                  for you: ~/.lv2, ~/.vst3, ~/.clap, apps in ~/.local
-#   sudo ./install.sh --system    for everyone: /usr/local/lib/{lv2,vst3,clap}, /usr/local
-#   ./install.sh --uninstall      (or with --system) takes them back out
+# Installs what this folder holds (pieces.txt lists them), with a choice of
+# formats and pieces. Run it with nothing after it in a terminal and it asks.
+#
+#   ./install.sh                     ask: for you or everyone, which formats,
+#                                    which pieces (Enter keeps everything)
+#   ./install.sh --yes               everything, for you, no questions
+#   ./install.sh --formats vst3,app  only those formats (lv2 vst3 clap app)
+#   ./install.sh --only Flue         only that piece (repeat for more)
+#   sudo ./install.sh --system       for everyone: /usr/local/lib/{lv2,vst3,clap}
+#   ./install.sh --uninstall         take them back out (same choices apply)
+#   ./install.sh --check             list libraries this computer is missing
+#   ./install.sh --gui               ask in windows (needs zenity) instead
+#
+# For you:      ~/.lv2  ~/.vst3  ~/.clap, apps in ~/.local/lib/enkerli,
+#               a command in ~/.local/bin and a menu entry. No sudo.
+# For everyone: the same under /usr/local, with sudo.
+# Nothing to install at all: see "Use without installing" in README.txt.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
-sys=0 un=0
-for a in "$@"; do
-  case "$a" in --system) sys=1 ;; --uninstall) un=1 ;; *) echo "unknown option $a"; exit 2 ;; esac
+ALL_FORMATS="lv2 vst3 clap app"
+sys=0 un=0 yes=0 check=0 gui=0 formats="" only="" asked=0
+usage() { sed -n '2,/^set -eu/p' "$0" | sed '$d;s/^# \{0,1\}//'; }
+die() { echo "install.sh: $*" >&2; exit 2; }
+lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --system) sys=1 ;;
+    --uninstall) un=1 ;;
+    --yes|-y) yes=1 ;;
+    --check) check=1 ;;
+    --gui) gui=1 ;;
+    --formats) [ $# -ge 2 ] || die "--formats needs a list"; formats="$formats $(printf '%s' "$2" | tr ',' ' ')"; asked=1; shift ;;
+    --formats=*) formats="$formats $(printf '%s' "${1#*=}" | tr ',' ' ')"; asked=1 ;;
+    --only) [ $# -ge 2 ] || die "--only needs a name"; only="$only$(lc "$2")
+"; asked=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown option $1 (./install.sh --help)" ;;
+  esac
+  shift
 done
+
+# What is here: formats that have something, and the pieces.
+have_fmt() {   # format
+  if [ "$1" = app ]; then [ -d "$here/apps" ]; else [ -d "$here/$1" ]; fi
+}
+HERE_FORMATS=""
+for f in $ALL_FORMATS; do if have_fmt "$f"; then HERE_FORMATS="$HERE_FORMATS $f"; fi; done
+HERE_FORMATS="${HERE_FORMATS# }"
+PIECES="$(cut -f2 "$here/pieces.txt")"
+NPIECES="$(printf '%s\n' "$PIECES" | grep -c .)"
+fmt_name() { case "$1" in lv2) echo LV2 ;; vst3) echo VST3 ;; clap) echo CLAP ;; app) echo "standalone app" ;; esac; }
+
+# ── Questions: in a terminal, or in windows with --gui ────────────────────
+ask_terminal() {
+  if [ "$un" = 0 ] && [ "$sys" = 0 ] && [ "$(id -u)" != 0 ]; then
+    printf 'Install for:\n  1  you only (no sudo)\n  2  everyone on this computer (asks for your password)\nWhich? [1] '
+    read -r a || a=""
+    if [ "$a" = 2 ]; then
+      echo "Running again with sudo..."
+      exec sudo "$0" --system "$@"
+    fi
+  fi
+  printf '\nFormats here: %s\n' "$HERE_FORMATS"
+  printf '  (Bitwig takes CLAP and VST3; Ardour LV2 and VST3; REAPER all three)\n'
+  printf 'Which? Enter for all, or type some, e.g. "clap app": '
+  read -r a || a=""
+  [ -z "$a" ] || formats="$(printf '%s' "$a" | tr ',' ' ')"
+  if [ "$NPIECES" -gt 1 ]; then
+    printf '\nPieces here:\n'
+    printf '%s\n' "$PIECES" | awk '{ printf "  %2d  %s\n", NR, $0 }'
+    printf 'Which? Enter for all, or numbers or names separated by spaces: '
+    read -r a || a=""
+    for w in $a; do
+      if printf '%s' "$w" | grep -Eq '^[0-9]+$'; then
+        p="$(printf '%s\n' "$PIECES" | sed -n "${w}p")"
+        [ -n "$p" ] || die "no number $w in the list"
+        only="$only$(lc "$p")
+"
+      else
+        only="$only$(lc "$w")
+"
+      fi
+    done
+  fi
+  echo
+}
+ask_gui() {
+  command -v zenity >/dev/null || die "--gui needs zenity (sudo apt install zenity), or run it in a terminal"
+  set --
+  for f in $HERE_FORMATS; do set -- "$@" TRUE "$f" "$(fmt_name "$f")"; done
+  formats="$(zenity --list --checklist --title="${TITLE:-Install}" --text="Formats to install for you" \
+    --column=" " --column=id --column=Format --hide-column=2 --print-column=2 --separator=' ' \
+    --height=300 "$@")" || exit 1
+  [ -n "$formats" ] || exit 0
+  if [ "$NPIECES" -gt 1 ]; then
+    set --
+    while IFS= read -r p; do [ -n "$p" ] && set -- "$@" TRUE "$p"; done <<EOF
+$PIECES
+EOF
+    picks="$(zenity --list --checklist --title="${TITLE:-Install}" --text="Pieces" \
+      --column=" " --column=Piece --separator='
+' --height=450 "$@")" || exit 1
+    [ -n "$picks" ] || exit 0
+    only="$(lc "$picks")
+"
+  fi
+}
+TITLE="$(head -1 "$here/README.txt" 2>/dev/null | sed 's/ for Linux.*//')"
+if [ "$check" = 0 ] && [ "$yes" = 0 ] && [ "$asked" = 0 ]; then
+  if [ "$gui" = 1 ]; then ask_gui
+  elif [ -t 0 ] && [ -t 1 ]; then ask_terminal "$@"
+  fi
+fi
+
+# Check the choices.
+[ -n "$(printf '%s' "$formats" | tr -d ' ')" ] || formats="$HERE_FORMATS"
+for f in $formats; do
+  case " $ALL_FORMATS " in *" $f "*) ;; *) die "no format \"$f\" (lv2 vst3 clap app)" ;; esac
+done
+want_fmt() { case " $formats " in *" $1 "*) return 0 ;; esac; return 1; }
+want_piece() {   # piece slug
+  [ -z "$only" ] && return 0
+  printf '%s' "$only" | grep -qxF -- "$(lc "$1")" && return 0
+  printf '%s' "$only" | grep -qxF -- "$2"
+}
+if [ -n "$only" ]; then
+  printf '%s' "$only" | while IFS= read -r w; do
+    [ -n "$w" ] || continue
+    cut -f1,2 "$here/pieces.txt" | tr '[:upper:]' '[:lower:]' | tr '\t' '\n' | grep -qxF -- "$w" \
+      || { echo "install.sh: no piece \"$w\" here (pieces.txt lists them)" >&2; exit 2; }
+  done
+fi
+
+# ── --check: libraries the binaries can't find on this computer ───────────
+if [ "$check" = 1 ]; then
+  missing=0
+  while IFS="$(printf '\t')" read -r s piece; do
+    want_piece "$piece" "$s" || continue
+    for f in "$here/apps/$s/$piece" "$here/clap/$piece.clap" "$here/vst3/$piece.vst3/Contents/x86_64-linux/$piece.so" \
+             $(ls "$here/lv2/$piece.lv2/"*.so 2>/dev/null || true); do
+      [ -f "$f" ] || continue
+      out="$(ldd "$f" 2>/dev/null | grep 'not found' || true)"
+      if [ -n "$out" ]; then missing=1; echo "$piece ($(basename "$f")):"; printf '%s\n' "$out" | sed 's/^[[:space:]]*/   /'; fi
+    done
+  done < "$here/pieces.txt"
+  if ! ldconfig -p 2>/dev/null | grep -q 'libwebkit2gtk-4\.[01]\.so'; then
+    missing=1; echo "WebKitGTK (the plug-in windows are web views): sudo apt install libwebkit2gtk-4.1-0"
+  fi
+  if [ "$missing" = 0 ]; then echo "Nothing missing: everything here can run on this computer."; else exit 1; fi
+  exit 0
+fi
+
+# ── Install or uninstall ─────────────────────────────────────────────────
 if [ "$sys" = 1 ]; then
+  [ "$(id -u)" = 0 ] || die "--system needs sudo: sudo $0 --system ..."
   P=/usr/local; LV2=$P/lib/lv2; VST3=$P/lib/vst3; CLAP=$P/lib/clap
 else
   P="$HOME/.local"; LV2="$HOME/.lv2"; VST3="$HOME/.vst3"; CLAP="$HOME/.clap"
 fi
 APPS="$P/lib/enkerli"; BIN="$P/bin"; MENU="$P/share/applications"
-for fmt in lv2 vst3 clap; do
-  [ -d "$here/$fmt" ] || continue
-  case $fmt in lv2) dest="$LV2" ;; vst3) dest="$VST3" ;; clap) dest="$CLAP" ;; esac
-  for b in "$here/$fmt"/*; do
-    n="$(basename "$b")"
-    rm -rf "${dest:?}/$n"
-    if [ "$un" = 0 ]; then mkdir -p "$dest"; cp -R "$b" "$dest/"; echo "  $dest/$n"; else echo "  removed $dest/$n"; fi
-  done
-done
+n=0
 while IFS="$(printf '\t')" read -r s piece; do
-  [ -f "$here/apps/$s/$piece" ] || continue
-  rm -rf "${APPS:?}/$s" "$BIN/$s" "$MENU/com.enkerli.$s.desktop"
-  if [ "$un" = 1 ]; then echo "  removed $piece app"; continue; fi
-  mkdir -p "$APPS" "$BIN" "$MENU"
-  cp -R "$here/apps/$s" "$APPS/"
-  ln -s "$APPS/$s/$piece" "$BIN/$s"
-  printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s, from the MTILT Suite\nExec="%s"\nIcon=audio-x-generic\nTerminal=false\nCategories=AudioVideo;Audio;Music;\n' \
-    "$piece" "$piece" "$APPS/$s/$piece" > "$MENU/com.enkerli.$s.desktop"
-  echo "  $BIN/$s (and a menu entry)"
+  want_piece "$piece" "$s" || continue
+  for fmt in lv2 vst3 clap; do
+    want_fmt "$fmt" || continue
+    src="$here/$fmt/$piece.$fmt"; [ -e "$src" ] || continue
+    case $fmt in lv2) dest="$LV2" ;; vst3) dest="$VST3" ;; clap) dest="$CLAP" ;; esac
+    rm -rf "${dest:?}/$piece.$fmt"
+    if [ "$un" = 0 ]; then mkdir -p "$dest"; cp -R "$src" "$dest/"; echo "  $dest/$piece.$fmt"
+    else echo "  removed $dest/$piece.$fmt"; fi
+    n=$((n + 1))
+  done
+  if want_fmt app && [ -f "$here/apps/$s/$piece" ]; then
+    rm -rf "${APPS:?}/$s" "$BIN/$s" "$MENU/com.enkerli.$s.desktop"
+    n=$((n + 1))
+    if [ "$un" = 1 ]; then echo "  removed $piece app"; continue; fi
+    mkdir -p "$APPS" "$BIN" "$MENU"
+    cp -R "$here/apps/$s" "$APPS/"
+    ln -s "$APPS/$s/$piece" "$BIN/$s"
+    printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s, from the MTILT Suite\nExec="%s"\nIcon=audio-x-generic\nTerminal=false\nCategories=AudioVideo;Audio;Music;\n' \
+      "$piece" "$piece" "$APPS/$s/$piece" > "$MENU/com.enkerli.$s.desktop"
+    echo "  $BIN/$s (and a menu entry)"
+  fi
 done < "$here/pieces.txt"
 command -v update-desktop-database >/dev/null && update-desktop-database "$MENU" 2>/dev/null || true
-[ "$un" = 1 ] && echo "Done." || echo "Done. Rescan plug-ins in your host to see them."
+if [ "$n" = 0 ]; then echo "Nothing here matched those choices."; exit 1; fi
+if [ "$un" = 1 ]; then echo "Done."; else
+  echo "Done. Rescan plug-ins in your host to see them."
+  case ":$PATH:" in *":$BIN:"*) ;; *) if want_fmt app; then echo "($BIN is not on your PATH: open the apps from the menu, or add it.)"; fi ;; esac
+  if [ "$gui" = 1 ] && command -v zenity >/dev/null; then zenity --info --text="Installed. Rescan plug-ins in your host to see them." 2>/dev/null || true; fi
+fi
 SH
   chmod 755 "$dir/install.sh"
   {
     printf '%s %s for Linux (x86_64)\n\n' "$TITLE" "$VERSION"
     printf 'Holds: %s\n\n' "$(cut -f2 "$STAGE/pieces.txt" | paste -sd, - | sed 's/,/, /g')"
-    printf 'Install for you (no sudo):     ./install.sh\n'
-    printf 'Install for everyone:          sudo ./install.sh --system\n'
-    printf 'Remove:                        ./install.sh --uninstall   (add --system if you used it)\n\n'
-    printf 'On Debian or Ubuntu the .deb of the same name does the same through apt.\n'
+    printf 'Install\n'
+    printf '  ./install.sh                    asks: for you or everyone, formats, pieces\n'
+    printf '  ./install.sh --yes              everything, for you (no sudo)\n'
+    printf '  ./install.sh --formats clap,app only some formats (lv2 vst3 clap app)\n'
+    printf '  ./install.sh --only Flue        only some pieces (repeat --only)\n'
+    printf '  sudo ./install.sh --system      for everyone, under /usr/local\n'
+    printf '  ./install.sh --uninstall        takes them out (add --system if you used it)\n'
+    printf '  ./install.sh --gui              the same questions in windows (zenity)\n'
+    printf '  ./install.sh --check            names any library this computer lacks\n\n'
+    printf 'Use without installing (portable)\n'
+    printf '  Unpack this folder anywhere you can write, even a USB key.\n'
+    printf '  Apps run in place: ./apps/<piece>/<Piece>, for example ./apps/flue/Flue\n'
+    printf '  Plug-ins: add this folder'"'"'s clap, vst3 or lv2 folder to your host'"'"'s\n'
+    printf '  plug-in locations (Bitwig: Settings, Locations, Plug-in Locations), or\n'
+    printf '  for LV2 start the host with LV2_PATH="$PWD/lv2:$LV2_PATH".\n'
+    printf '  ./install.sh --check first tells you whether anything is missing.\n\n'
+    printf 'On Debian or Ubuntu the .deb of the same name installs everything through apt.\n'
     printf 'The plug-in UIs are web views: they need WebKitGTK (libwebkit2gtk-4.1-0 or -4.0-37) and GTK 3.\n'
   } > "$dir/README.txt"
   tar -C "$WORK/tar" -czf "$OUT/$name-linux-x86_64.tar.gz" "$name"
