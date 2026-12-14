@@ -1,8 +1,12 @@
 # Builds the Linux and Windows installers from the newest builds each suite
 # piece keeps in CI (tools/ci-builds): one for the whole MTILT Suite and one
 # per piece, each its own artifact.
-#   Linux:   tools/make-linux   -> a .deb (Debian, Ubuntu) and a .tar.gz with install.sh
-#   Windows: tools/make-windows -> an Inno Setup setup.exe (unsigned for now)
+#   Linux:   tools/make-linux   -> a .deb (Debian, Ubuntu) and a .tar.gz with an
+#            install.sh that asks for formats and pieces (the tarball also runs
+#            in place, without installing)
+#   Windows: tools/make-windows -> an Inno Setup setup.exe (unsigned for now) with
+#            ready-made format choices and an "install for me only" mode, and a
+#            portable .zip
 # Run it from the Actions tab or with
 # `gh workflow run installers-linux-windows.yml -R Enkerli/enkerli-juce`;
 # it also runs when a tool it uses or this file changes on main.
@@ -87,6 +91,21 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq ./dist/*.deb
           dpkg -L "$(dpkg-deb -f dist/*.deb Package)" | head -50
+      - name: Check the tarball's install.sh choices
+        if: steps.fetch.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP/tar"; h="$RUNNER_TEMP/home"; mkdir -p "$t" "$h"
+          tar -C "$t" -xzf dist/*-linux-x86_64.tar.gz
+          sh="$(ls "$t"/*/install.sh)"
+          "$sh" --help | head -5
+          "$sh" --check || echo "(--check reports libraries the runner lacks; the .deb above pulled them in)"
+          HOME="$h" "$sh" --formats vst3,app </dev/null
+          ls -A "$h"
+          [ ! -e "$h/.clap" ] && [ ! -e "$h/.lv2" ] || { echo "::error::--formats vst3,app put CLAP or LV2 in"; exit 1; }
+          [ -n "$(ls -A "$h/.vst3")" ] || { echo "::error::no VST3 put in"; exit 1; }
+          HOME="$h" "$sh" --uninstall --yes </dev/null
+          [ -z "$(ls -A "$h/.vst3")" ] || { echo "::error::--uninstall left VST3 behind"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: steps.fetch.outputs.ok == 'true'
         with:
@@ -142,13 +161,48 @@ jobs:
           tools/make-windows "${args[@]}" builds
           cp builds/SOURCES.txt dist/
           ls -la dist
-      - name: Check the setup.exe installs
+      - name: Check the setup.exe installs, for everyone and for one person
         if: steps.fetch.outputs.ok == 'true'
         run: |
           set -euo pipefail
           exe="$(ls dist/*-setup.exe)"
+          echo "== for everyone, everything"
           "$exe" //VERYSILENT //SUPPRESSMSGBOXES //NORESTART //LOG="$(cygpath -w "$RUNNER_TEMP/setup.log")"
           ls "/c/Program Files/Common Files/VST3" "/c/Program Files/Common Files/CLAP" "/c/Program Files/Enkerli" 2>/dev/null || true
+          if grep -q '^Name: "noclap"' dist/*.iss; then
+            echo "== for me only, VST3 and apps (no CLAP)"
+            "$exe" //VERYSILENT //SUPPRESSMSGBOXES //NORESTART //CURRENTUSER //TYPE=noclap //LOG="$(cygpath -w "$RUNNER_TEMP/user.log")"
+            cf="$(cygpath "$LOCALAPPDATA")/Programs/Common"
+            ls "$cf/VST3" "$(cygpath "$LOCALAPPDATA")/Programs/Enkerli"
+            [ -n "$(ls -A "$cf/VST3")" ] || { echo "::error::no VST3 in the per-user folder"; exit 1; }
+            [ ! -d "$cf/CLAP" ] || [ -z "$(ls -A "$cf/CLAP")" ] || { echo "::error::/TYPE=noclap put CLAP in"; exit 1; }
+          fi
+      - name: Check the portable zip
+        if: steps.fetch.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          zip="$(ls dist/*-portable.zip)"; p="$RUNNER_TEMP/portable"; mkdir -p "$p"
+          7z x -y -bd -o"$p" "$zip" >/dev/null
+          top="$(ls -d "$p"/*/)"; ls -R "$top" | head -60
+          cf="$(cygpath "$LOCALAPPDATA")/Programs/Common"; rm -rf "$cf/VST3" "$cf/CLAP"
+          (cd "$top" && cmd //c "Install plug-ins for me.cmd" </dev/null)
+          ls "$cf/VST3" "$cf/CLAP"
+          [ -n "$(ls -A "$cf/CLAP")" ] || { echo "::error::the .cmd copied no CLAP"; exit 1; }
+          (cd "$top" && cmd //c "Remove plug-ins for me.cmd" </dev/null)
+          [ -z "$(ls -A "$cf/CLAP")" ] || { echo "::error::the remove .cmd left CLAP behind"; exit 1; }
+      - name: Which Microsoft runtime DLLs the apps and plug-ins load
+        if: steps.fetch.outputs.ok == 'true'
+        continue-on-error: true
+        run: |
+          vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+          dumpbin="$("$vswhere" -latest -products '*' -find 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe' | head -1)"
+          [ -n "$dumpbin" ] || { echo "no dumpbin"; exit 0; }
+          dumpbin="$(cygpath "$dumpbin")"
+          find builds \( -name '*.exe' -path '*Standalone*' -o -name '*.clap' \) | head -6 | while IFS= read -r f; do
+            echo "== $f"
+            "$dumpbin" //DEPENDENTS "$(cygpath -w "$f")" | grep -iE '\.dll' | sed 's/^ */   /'
+          done
+          echo "(VCRUNTIME140*.dll or MSVCP140.dll in a list means that file needs the Visual C++ Redistributable on the computer.)"
       - uses: actions/upload-artifact@v4
         if: steps.fetch.outputs.ok == 'true'
         with:
@@ -156,4 +210,5 @@ jobs:
           retention-days: 30
           path: |
             dist/*.exe
+            dist/*.zip
             dist/SOURCES.txt
