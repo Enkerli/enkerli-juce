@@ -184,6 +184,9 @@ jobs:
           zip="$(ls dist/*-portable.zip)"; p="$RUNNER_TEMP/portable"; mkdir -p "$p"
           7z x -y -bd -o"$p" "$zip" >/dev/null
           top="$(ls -d "$p"/*/)"; ls -R "$top" | head -60
+          for d in "$top"Apps/*/; do
+            [ -f "$d/vcruntime140.dll" ] || { echo "::error::no Microsoft C++ runtime beside the app in $d"; exit 1; }
+          done
           cf="$(cygpath "$LOCALAPPDATA")/Programs/Common"; rm -rf "$cf/VST3" "$cf/CLAP"
           (cd "$top" && cmd //c "Install plug-ins for me.cmd" </dev/null)
           ls "$cf/VST3" "$cf/CLAP"
