@@ -139,7 +139,9 @@ q() { printf '%s' "$1" | sed 's/"/""/g'; }   # Inno strings double their quotes
 if [ -z "$VCREDIST" ]; then
   vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
   if [ -x "$vswhere" ]; then
-    v="$("$vswhere" -latest -products '*' -find 'VC/Redist/MSVC/*/vc_redist.x64.exe' 2>/dev/null | tr -d '\r' | sort -V | tail -1)"
+    found="$("$vswhere" -latest -products '*' -find 'VC/Redist/MSVC/**/vc_redist.x64.exe' 2>&1 | tr -d '\r' || true)"
+    printf '%s\n' "$found" | sed 's/^/   vswhere: /'
+    v="$(printf '%s\n' "$found" | tr '\\' '/' | grep -E '/MSVC/[0-9]+\.[0-9]+\.[0-9]+/vc_redist\.x64\.exe$' | sort -V | tail -1 || true)"
     if [ -n "$v" ]; then VCREDIST="$(dirname "$(cygpath "$v")")"; fi
   fi
 fi
@@ -154,7 +156,7 @@ if [ -n "$VCREDIST" ]; then
 else
   say "no Visual Studio runtime found: apps go without its DLLs, setup.exe without vc_redist"
 fi
-crt_dlls() { [ -n "$CRT" ] && find "$CRT" -maxdepth 1 \( -iname 'msvcp140*.dll' -o -iname 'vcruntime140*.dll' \) | sort; }
+crt_dlls() { [ -n "$CRT" ] || return 0; find "$CRT" -maxdepth 1 \( -iname 'msvcp140*.dll' -o -iname 'vcruntime140*.dll' \) | sort; }
 
 fmt_title() { case "$1" in vst3) echo "VST3" ;; clap) echo "CLAP" ;; app) echo "Standalone app" ;; esac; }
 has_fmt() { cut -f2 "$LIST" | grep -qx "$1"; }
