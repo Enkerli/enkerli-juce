@@ -16,6 +16,11 @@
 #   -o, --output DIR   default: dist
 #   --iscc PATH        Inno Setup's compiler, if not in its usual place
 #   --no-portable      build the setup.exe alone, no portable .zip
+#   --vc-redist DIR    Visual Studio's VC\Redist\MSVC\<version> folder (found
+#                      with vswhere when left out; skipped if none): its
+#                      runtime DLLs go beside each app, and its vc_redist.x64.exe
+#                      into the setup.exe, run when installing for everyone on a
+#                      computer that lacks that runtime or has an older one
 #
 # DIR is searched at any depth for *.vst3 (JUCE's bundle folder), *.clap, and
 # a standalone app: <piece>.exe next to the plug-ins' piece names, with any
@@ -56,7 +61,7 @@ slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | s
 ident() { slug "$1" | tr '-' '_'; }
 winpath() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 
-OUT="dist" TITLE="" VERSION="$(date +%Y.%m.%d)" DRY=0 ISSONLY=0 PORTABLE=1 ISCC="" DIRS=() ONLY=()
+OUT="dist" TITLE="" VERSION="$(date +%Y.%m.%d)" DRY=0 ISSONLY=0 PORTABLE=1 ISCC="" VCREDIST="" DIRS=() ONLY=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -o|--output) OUT="$2"; shift ;;
@@ -67,6 +72,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1 ;;
     --iss-only) ISSONLY=1 ;;
     --no-portable) PORTABLE=0 ;;
+    --vc-redist) VCREDIST="$2"; shift ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1 (see --help)" ;;
     *) DIRS+=("$1") ;;
@@ -109,8 +115,9 @@ done | while IFS= read -r f; do
   name="$(basename "$f" .exe)"
   if cut -f1 "$LIST.plug" | grep -qxF -- "$name"; then printf '%s\t%s\t%s\n' "$name" app "$f"; fi
 done > "$LIST.app"
-# One build per piece and format: a Release build wins over a Debug one.
-cat "$LIST.plug" "$LIST.app" | awk -F'\t' '{ print ($3 ~ /\/Debug\//) "\t" $0 }' \
+# One build per piece and format: Release first, then MinSizeRel, then
+# RelWithDebInfo, then Debug (CI keeps all four for some pieces).
+cat "$LIST.plug" "$LIST.app" | awk -F'\t' '{ r = ($3 ~ /\/Debug\//) ? 3 : ($3 ~ /\/RelWithDebInfo\//) ? 2 : ($3 ~ /\/MinSizeRel\//) ? 1 : 0; print r "\t" $0 }' \
   | sort -t "$(printf '\t')" -k2,2f -k3,3 -k1,1n | cut -f2- | awk -F'\t' '!seen[$1 FS $2]++' > "$LIST"
 [ -s "$LIST" ] || die "no .vst3 or .clap found in ${DIRS[*]}${ONLY[0]:+ for ${ONLY[*]}}"
 
@@ -124,6 +131,30 @@ else base="$(slug "$TITLE")"; appid="com.enkerli.suite.$base"; fi
 name="$base-$VERSION-windows-x64-setup"
 ISS="$OUT/$base.iss"
 q() { printf '%s' "$1" | sed 's/"/""/g'; }   # Inno strings double their quotes
+
+# ── The Microsoft C++ runtime (MSVCP140, VCRUNTIME140…) the builds load ───
+# Apps get its DLLs beside them, which needs no install; plug-ins load in a
+# host, so the runtime has to be on the computer: the setup.exe runs
+# Microsoft's vc_redist.x64.exe when installing for everyone.
+if [ -z "$VCREDIST" ]; then
+  vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+  if [ -x "$vswhere" ]; then
+    v="$("$vswhere" -latest -products '*' -find 'VC/Redist/MSVC/*/vc_redist.x64.exe' 2>/dev/null | tr -d '\r' | sort -V | tail -1)"
+    if [ -n "$v" ]; then VCREDIST="$(dirname "$(cygpath "$v")")"; fi
+  fi
+fi
+CRT="" VCEXE="" VCVER=""
+if [ -n "$VCREDIST" ]; then
+  [ -d "$VCREDIST" ] || die "no folder $VCREDIST"
+  CRT="$(find "$VCREDIST/x64" -maxdepth 1 -type d -name 'Microsoft.VC14*.CRT' 2>/dev/null | sort | tail -1)"
+  [ -f "$VCREDIST/vc_redist.x64.exe" ] && VCEXE="$VCREDIST/vc_redist.x64.exe"
+  VCVER="$(basename "$VCREDIST")"   # 14.42.34433
+  printf '%s' "$VCVER" | grep -Eq '^14\.[0-9]+\.[0-9]+' || VCVER=""
+  say "Microsoft C++ runtime: ${CRT:-no DLLs} ${VCEXE:+and vc_redist.x64.exe }${VCVER:+($VCVER)}"
+else
+  say "no Visual Studio runtime found: apps go without its DLLs, setup.exe without vc_redist"
+fi
+crt_dlls() { [ -n "$CRT" ] && find "$CRT" -maxdepth 1 \( -iname 'msvcp140*.dll' -o -iname 'vcruntime140*.dll' \) | sort; }
 
 fmt_title() { case "$1" in vst3) echo "VST3" ;; clap) echo "CLAP" ;; app) echo "Standalone app" ;; esac; }
 has_fmt() { cut -f2 "$LIST" | grep -qx "$1"; }
@@ -216,9 +247,46 @@ ISS
         for dll in "$(dirname "$src")"/*.dll; do
           [ -e "$dll" ] || continue
           printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$(winpath "$dll")")" "$(q "$piece")" "$id"
+        done
+        crt_dlls | while IFS= read -r dll; do
+          printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$(winpath "$dll")")" "$(q "$piece")" "$id"
         done ;;
     esac
   done < "$LIST"
+  if [ -n "$VCEXE" ]; then
+    printf 'Source: "%s"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: IsAdminInstallMode and VCRedistNeeded\n' "$(q "$(winpath "$VCEXE")")"
+  fi
+  if [ -n "$VCEXE" ]; then
+    printf '\n[Run]\n'
+    printf 'Filename: "{tmp}\\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Microsoft Visual C++ runtime the plug-ins need..."; Flags: waituntilterminated; Check: IsAdminInstallMode and VCRedistNeeded\n'
+  fi
+  if [ -n "$VCVER" ]; then
+    vmin="$(printf '%s' "$VCVER" | cut -d. -f2)"; vbld="$(printf '%s' "$VCVER" | cut -d. -f3)"
+    cat <<CODE
+
+[Code]
+// True when this computer lacks the Visual C++ 2015-2022 runtime (x64), or
+// has one older than $VCVER, the one these builds were made with.
+function VCRedistNeeded(): Boolean;
+var Installed, Minor, Bld: Cardinal;
+begin
+  Result := True;
+  if RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1)
+     and RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Minor', Minor)
+     and RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Bld', Bld) then
+    Result := (Minor < $vmin) or ((Minor = $vmin) and (Bld < $vbld));
+end;
+
+// Installing for one person can't install the runtime: say so at the end.
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssDone) and (not IsAdminInstallMode) and VCRedistNeeded then
+    SuppressibleMsgBox('The plug-ins need the Microsoft Visual C++ Redistributable (x64), which this computer lacks or has in an older version. '
+      + 'Installing for everyone adds it; otherwise get it from Microsoft: https://aka.ms/vs/17/release/vc_redist.x64.exe. '
+      + 'The standalone apps carry their own copy and work without it.', mbInformation, MB_OK, IDOK);
+end;
+CODE
+  fi
   printf '\n[Icons]\n'
   while IFS="$(printf '\t')" read -r piece fmt src; do
     [ "$fmt" = app ] || continue
@@ -253,7 +321,8 @@ build_portable() {
       clap) mkdir -p "$root/CLAP"; cp -a "$src" "$root/CLAP/" ;;
       app)
         mkdir -p "$root/Apps/$piece"; cp -a "$src" "$root/Apps/$piece/"
-        for dll in "$(dirname "$src")"/*.dll; do [ -e "$dll" ] && cp -a "$dll" "$root/Apps/$piece/"; done ;;
+        for dll in "$(dirname "$src")"/*.dll; do [ -e "$dll" ] && cp -a "$dll" "$root/Apps/$piece/"; done
+        crt_dlls | while IFS= read -r dll; do cp -a "$dll" "$root/Apps/$piece/"; done ;;
     esac
   done < "$LIST"
   # Windows wants CRLF in .cmd and .txt files.
@@ -304,7 +373,13 @@ CMD
     printf '  3. Or use the setup.exe of the same name, for everyone or for you only.\n\n'
     printf 'Windows may say "Windows protected your PC" (the files are not signed\n'
     printf 'yet): More info, then Run anyway. If an app opens with an empty window,\n'
-    printf 'install the Microsoft Edge WebView2 Runtime, which Windows 11 already has.\n'
+    printf 'install the Microsoft Edge WebView2 Runtime, which Windows 11 already has.\n\n'
+    printf 'The apps carry the Microsoft C++ runtime files they need. The plug-ins\n'
+    printf 'load inside your host, so they need the Microsoft Visual C++\n'
+    printf 'Redistributable (x64) on the computer; most computers with a music host\n'
+    printf 'have it. If a host says a plug-in failed to load, install it from\n'
+    printf 'https://aka.ms/vs/17/release/vc_redist.x64.exe (or use the setup.exe,\n'
+    printf 'for everyone, which adds it).\n'
   } | crlf > "$root/README.txt"
   rm -f "$OUT/$pname.zip"
   if command -v 7z >/dev/null; then (cd "$work" && 7z a -tzip -bd -mx=7 "$OUT/$pname.zip" "$top" >/dev/null)
