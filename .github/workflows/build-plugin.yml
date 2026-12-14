@@ -248,7 +248,11 @@ jobs:
         if: ${{ inputs.pluginval && matrix.windows }}
         run: |
           curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
-          unzip -q pluginval.zip
+          # Git Bash on windows-latest stopped carrying unzip (Dec 2026: RND
+          # Companion's main failed here with "unzip: command not found",
+          # exit 127, after a clean build). 7-Zip is on the image, so it is
+          # the fallback rather than the rule.
+          if command -v unzip >/dev/null; then unzip -q pluginval.zip; else 7z x -y pluginval.zip >/dev/null; fi
         shell: bash
 
       - name: pluginval (Linux)
