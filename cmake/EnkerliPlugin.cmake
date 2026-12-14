@@ -16,6 +16,21 @@
 
 set(ENKERLI_IOS_TEAM_ID "P8W7XXJN6C" CACHE STRING "Apple Developer Team ID for iOS signing")
 
+# The suite's shared library folder on iPadOS (music-suite docs/LIBRARY_SPEC.md
+# §3): every suite app and its AUv3 join this App Group, so a take kept in one
+# shows up in the others instead of staying in that app's own sandbox. Each
+# plugin learns the id as ENKERLI_APP_GROUP and hands the group's folder to
+# the library (enkerli::suitejuce::useAppGroup(), music-suite
+# packages/library/native/SuiteLibraryJuce.h). The group has to be registered
+# for the signing team (Apple developer account, Identifiers, App Groups);
+# -DENKERLI_APP_GROUP= (empty) builds without it, each app keeping its own folder.
+set(ENKERLI_APP_GROUP "group.com.enkerli.mtilt" CACHE STRING "App Group the suite's iPad apps share (empty: none)")
+
+# The suite's iCloud folder (music-suite docs/LIBRARY_SPEC.md §8): the
+# container's id and enkerli_suite_icloud_app(), in a file of their own so Vane
+# can carry a copy.
+include("${CMAKE_CURRENT_LIST_DIR}/SuiteICloud.cmake")
+
 # Installing a desktop build copies it into the user plug-in folders, which are
 # SHARED — so building an experimental branch silently replaces the plugin your
 # DAW loads, with nothing to say which build it is (2026-07-27: a branch build
@@ -188,6 +203,12 @@ function(_enkerli_add_plugin target archetype)
         set(_ios_plist PLIST_TO_MERGE "${ARG_PLIST_TO_MERGE}")
     endif()
 
+    set(_ios_app_group "")
+    if(ENKERLI_APP_GROUP)
+        # JUCE writes the group into the entitlements of the app and of its AUv3.
+        set(_ios_app_group APP_GROUPS_ENABLED TRUE APP_GROUP_IDS "${ENKERLI_APP_GROUP}")
+    endif()
+
     if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         # iPadOS lessons (each learned the hard way):
         #  * COPY_PLUGIN_AFTER_BUILD must be FALSE — cross-compiles have no
@@ -203,6 +224,7 @@ function(_enkerli_add_plugin target archetype)
             COPY_PLUGIN_AFTER_BUILD     FALSE
             DEVELOPMENT_TEAM            "${ENKERLI_IOS_TEAM_ID}"
             BACKGROUND_AUDIO_ENABLED    TRUE
+            ${_ios_app_group}
             ${_ios_plist}
             IPHONE_SCREEN_ORIENTATIONS
                 UIInterfaceOrientationPortrait
@@ -255,6 +277,19 @@ function(_enkerli_add_plugin target archetype)
     # JUCE_USE_WIN_WEBVIEW2 selects the modern Edge/WebView2 backend on Windows —
     # required for the resource-provider WebView the UIs use (Options::
     # withResourceProvider isn't a member without it). No-op off Windows.
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND ENKERLI_APP_GROUP)
+        target_compile_definitions(${target} PUBLIC ENKERLI_APP_GROUP="${ENKERLI_APP_GROUP}")
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND ENKERLI_ICLOUD_CONTAINER)
+        target_compile_definitions(${target} PUBLIC ENKERLI_ICLOUD_CONTAINER="${ENKERLI_ICLOUD_CONTAINER}")
+        enkerli_suite_icloud_app(${target}_Standalone)
+    endif()
+    # The iCloud code (SuiteLibraryCloud.mm, music-suite packages/library/native),
+    # from the plugin's own copy in Source/: it does nothing off the iPad.
+    if(APPLE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source/SuiteLibraryCloud.mm")
+        target_sources(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source/SuiteLibraryCloud.mm")
+        set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/Source/SuiteLibraryCloud.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    endif()
     target_compile_definitions(${target} PUBLIC
         JUCE_WEB_BROWSER=1
         JUCE_USE_WIN_WEBVIEW2=1
