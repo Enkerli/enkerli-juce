@@ -45,8 +45,8 @@ whole MTILT Suite and one per piece (Flue, Consort, Vane FX…):
 | Platform | Workflow | What you get |
 |---|---|---|
 | Mac | Installers (Mac), [`suite-pkg.yml`](.github/workflows/suite-pkg.yml) | A `.pkg` signed with Developer ID and notarized: AU, VST3, CLAP and apps, chosen on Installer's Customize screen. Artifacts `<piece>-mac-pkg`, the suite's `mtilt-suite-mac-pkg`. |
-| Linux | Installers (Linux, Windows), [`installers-linux-windows.yml`](.github/workflows/installers-linux-windows.yml) | A `.deb` and a `.tar.gz` with `install.sh` (for your account by default, `--system` for everyone, `--uninstall`). Artifacts `<piece>-linux`. |
-| Windows | the same workflow | An unsigned `setup.exe` (Windows warns until it is signed). Artifacts `<piece>-windows`. |
+| Linux | Installers (Linux, Windows), [`installers-linux-windows.yml`](.github/workflows/installers-linux-windows.yml) | A `.deb` (everything, through apt) and a `.tar.gz` whose `install.sh` asks which formats (LV2, VST3, CLAP, app) and pieces, for your account or with `--system` for everyone. The tarball also runs in place, without installing. Artifacts `<piece>-linux`. |
+| Windows | the same workflow | An unsigned `setup.exe` (Windows warns until it is signed) that installs for everyone or for you only (no administrator rights), with ready-made format choices (everything; VST3 and apps, no CLAP; VST3 only; plug-ins only; apps only) or piece by piece; and a portable `.zip`. Artifacts `<piece>-windows`. |
 
 Both workflows run when their tools change on main, or by hand:
 `gh workflow run suite-pkg.yml -R Enkerli/enkerli-juce`. The tools behind
@@ -82,15 +82,46 @@ never asks for access to Downloads. Packages are notarized, so nothing needs
 its quarantine flag cleared. For plug-ins you built yourself, use
 [`mac-install`](tools/mac-install) instead.
 
-### Other platforms
+### Installing on Linux: `linux-install`
+
+[`tools/linux-install`](tools/linux-install) does for Linux what
+`pkg-install` does for a Mac: it picks from the newest successful run, asks
+which formats, and installs for you alone unless you say `--system`.
 
 ```bash
-run=$(gh run list -R Enkerli/enkerli-juce -w "Installers (Linux, Windows)" -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
-gh run download "$run" -R Enkerli/enkerli-juce -n flue-linux -D flue-linux       # or mtilt-suite-linux
-sudo apt install ./flue-linux/*.deb                                                # or: tar xzf … && ./install.sh
+mkdir -p ~/bin
+gh api repos/Enkerli/enkerli-juce/contents/tools/linux-install \
+  -H 'Accept: application/vnd.github.raw' > ~/bin/linux-install
+chmod +x ~/bin/linux-install
+~/bin/linux-install                            # numbered list, then the formats
+~/bin/linux-install --formats clap,app flue    # Flue's CLAP and app, no questions
+~/bin/linux-install --deb suite                # the whole suite's .deb through apt
+~/bin/linux-install --uninstall flue           # take Flue back out
 ```
 
-On Windows, download `<piece>-windows` the same way and run the `setup.exe`.
+Without `gh`, download `<piece>-linux` from a run's page, unpack the
+tarball and run `./install.sh` (it asks), `./install.sh --help` for the
+choices, or `./install.sh --gui` for the same questions in windows.
+
+**Without installing:** unpack the tarball anywhere. Apps run in place
+(`./apps/flue/Flue`); point a host's plug-in locations at the `clap`, `vst3`
+or `lv2` folder. `./install.sh --check` names any library the computer lacks.
+
+### Installing on Windows
+
+Download `<piece>-windows` (or `mtilt-suite-windows`) from a run's page.
+
+- **`…-setup.exe`:** asks *for everyone* (administrator rights) or *for
+  me only* (none needed; plug-ins go to `%LOCALAPPDATA%\Programs\Common\VST3`
+  and `…\CLAP`, which hosts search). Then pick a ready-made choice, such as
+  *VST3 and standalone apps (no CLAP)*, or tick pieces and formats one by one.
+  Silent: `setup.exe /VERYSILENT /CURRENTUSER /TYPE=noclap`.
+- **`…-portable.zip`:** nothing to install. Apps run from `Apps\<piece>`;
+  `Install plug-ins for me.cmd` copies the plug-ins to the per-user folders,
+  or point a host at the zip's `VST3` and `CLAP` folders.
+
+Until the files are signed, Windows shows "Windows protected your PC":
+More info, then Run anyway.
 
 ## Verify the foundation
 
