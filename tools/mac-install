@@ -105,7 +105,7 @@ MANIFEST="$("$HERE/suite-build" --list 2>/dev/null | awk 'NR > 1 && NF >= 2 { pr
 [ -n "$MANIFEST" ] || die "suite-build --list gave nothing"
 
 # The suite checkout, found as suite-build finds it: the manifest still says
-# music-suite/plugins/… for Consort and GloriArp, but the repo and its usual
+# music-suite/plugins/… for Consort, GloriArp and the Take Player, but the repo and its usual
 # folder are mtilt-suite now. Without this, an old music-suite clone beside it
 # was searched instead, and Consort.app and GloriArp.app read as "nothing built".
 SUITE_CHECKOUT="${MTILT_SUITE:-${MUSIC_SUITE:-}}"
