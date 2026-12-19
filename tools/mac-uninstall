@@ -1,0 +1,234 @@
+#!/bin/bash
+# mac-uninstall — take the suite's pieces off this Mac, and the suite library
+# too if you want it gone. Everything goes to the Trash, never deleted: Finder's
+# Put Back brings it back until you empty the Trash. The other half of
+# mac-install and make-pkg; the "Uninstall MTILT Suite" that the installer
+# package puts in /Applications/MTILT Suite is this script.
+#
+#   mac-uninstall                      what is installed, and ask what to remove
+#   mac-uninstall --list               what is installed, and stop
+#   mac-uninstall consort "vane fx"    those pieces, every format (AU, VST3, CLAP, app)
+#   mac-uninstall --all                every piece; the library stays
+#   mac-uninstall --library            the library and the takes (see below)
+#   mac-uninstall --everything         every piece and the library
+#   mac-uninstall --yes ...            no question before moving
+#   mac-uninstall --dry-run ...        say what would move
+#
+# What counts as a piece: a bundle whose id starts with com.enkerli. (read
+# from its Info.plist), in ~/Library/Audio/Plug-Ins/{Components,VST3,CLAP},
+# /Library/Audio/Plug-Ins/{Components,VST3,CLAP}, ~/Applications or
+# /Applications. Nobody else's bundle is ever listed, so none can be moved.
+# Pieces are grouped by bundle name, so "consort" takes Consort.component,
+# Consort.vst3, Consort.clap and Consort.app together.
+#
+# The installer package puts pieces in /Library and /Applications, which
+# belong to the system: Finder asks for an administrator's password to move
+# those, as it does when you drag them to the Trash yourself. The package's
+# receipts (pkgutil --pkgs | grep com.enkerli.suite) for a removed piece are
+# forgotten too, which needs the password once more, in Terminal.
+#
+# The library (docs/LIBRARY_SPEC.md §12 in mtilt-suite): removing a plugin
+# leaves it, because it is your material, not the plugin's. --library moves
+# ~/Library/Application Support/MTILT/Library, ~/Music/MTILT/Takes and the
+# library-location pointer to the Trash; if the library was moved (§10), the
+# chosen folder's Library and Takes go instead. It never touches the iCloud
+# copy (~/Library/Mobile Documents/iCloud~com~enkerli~mtilt), which an iPad may
+# still use: it names it, for you to remove in Finder if you want the library
+# gone everywhere. Nor the library from before the suite was MTILT
+# (Application Support/Enkerli/Library), which it names too.
+#
+# After an Audio Unit goes, macOS's AU cache is reset; restart Logic to see it.
+#
+# For tests: MTILT_ROOT puts / under another folder (HOME stays HOME), and
+# MTILT_TRASH names a folder to move things into instead of asking Finder.
+set -uo pipefail
+
+ROOT="${MTILT_ROOT:-}"
+ID_PREFIX="com.enkerli."
+RECEIPTS="com.enkerli.suite"
+die() { printf 'mac-uninstall: %s\n' "$*" >&2; exit 1; }
+
+LIST=0 DRY=0 YES=0 ALL=0 LIB=0 NAMES=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list) LIST=1 ;;
+    --dry-run) DRY=1 ;;
+    --yes|-y) YES=1 ;;
+    --all) ALL=1 ;;
+    --library) LIB=1 ;;
+    --everything) ALL=1; LIB=1 ;;
+    -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $1 (see --help)" ;;
+    *) NAMES+=("$1") ;;
+  esac
+  shift
+done
+
+# ── Finding the pieces ──────────────────────────────────────────────────────
+bundle_id() {   # path → CFBundleIdentifier, or nothing
+  local plist="$1/Contents/Info.plist"
+  [ -f "$plist" ] || return 0
+  if [ -x /usr/libexec/PlistBuddy ]; then
+    /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null && return 0
+  fi
+  # An XML plist read as text (tests, and a Mac without PlistBuddy): the string after the key.
+  tr -d '\n\t' < "$plist" | sed -n 's:.*<key>CFBundleIdentifier</key> *<string>\([^<]*\)</string>.*:\1:p'
+}
+norm() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//'; }
+
+# One line per bundle: name<TAB>format<TAB>path<TAB>id, user folders first.
+FOUND="$(mktemp)"; trap 'rm -f "$FOUND"' EXIT
+for base in "$HOME" "$ROOT"; do
+  for pair in "Library/Audio/Plug-Ins/Components:AU:component" "Library/Audio/Plug-Ins/VST3:VST3:vst3" \
+              "Library/Audio/Plug-Ins/CLAP:CLAP:clap" "Applications:app:app"; do
+    dir="$base/${pair%%:*}"; rest="${pair#*:}"; fmt="${rest%%:*}"; ext="${rest#*:}"
+    [ -d "$dir" ] || continue
+    for b in "$dir"/*."$ext"; do
+      [ -d "$b" ] && [ ! -L "$b" ] || continue
+      id="$(bundle_id "$b")"
+      case "$id" in "$ID_PREFIX"*) ;; *) continue ;; esac
+      name="$(basename "$b")"; name="${name%.*}"
+      printf '%s\t%s\t%s\t%s\n' "$name" "$fmt" "$b" "$id"
+    done
+  done
+done > "$FOUND"
+
+PIECES="$(cut -f1 "$FOUND" | awk '!seen[tolower($0)]++')"
+show() {
+  if [ ! -s "$FOUND" ]; then
+    printf 'None of the suite'"'"'s plug-ins or apps are installed here.\n'
+    return
+  fi
+  printf 'Installed pieces of the suite:\n'
+  while IFS= read -r p; do
+    formats="$(awk -F'\t' -v p="$p" 'tolower($1)==tolower(p){print $2}' "$FOUND" | paste -sd, - | sed 's/,/, /g')"
+    printf '  %-22s %s\n' "$p" "$formats"
+  done <<< "$PIECES"
+}
+
+# ── The library's places (as SuiteLibrary.hpp finds them on a Mac) ───────────
+SUPPORT="$HOME/Library/Application Support/MTILT"
+library_paths() {
+  local pointer="$SUPPORT/library-location" chosen=""
+  if [ -f "$pointer" ]; then chosen="$(head -1 "$pointer" | tr -d '\r')"; fi
+  if [ -n "$chosen" ] && [ -f "$chosen/.mtilt-library" ]; then
+    [ -d "$chosen/Library" ] && printf '%s\n' "$chosen/Library"
+    [ -d "$chosen/Takes" ] && printf '%s\n' "$chosen/Takes"
+    printf '%s\n' "$chosen/.mtilt-library"
+  fi
+  # The usual places, which also hold everything from before a move (it copies, never deletes).
+  [ -d "$SUPPORT/Library" ] && printf '%s\n' "$SUPPORT/Library"
+  [ -d "$HOME/Music/MTILT/Takes" ] && printf '%s\n' "$HOME/Music/MTILT/Takes"
+  [ -f "$pointer" ] && printf '%s\n' "$pointer"
+  return 0
+}
+
+# ── Moving to the Trash ──────────────────────────────────────────────────────
+# Finder, so Put Back works and Finder asks for the password a system folder needs.
+to_trash() {
+  local p="$1"
+  if [ "$DRY" = 1 ]; then printf '  would move %s\n' "$p"; return 0; fi
+  if [ -n "${MTILT_TRASH:-}" ]; then
+    mkdir -p "$MTILT_TRASH" && mv "$p" "$MTILT_TRASH/" && { printf '  in the Trash: %s\n' "$p"; return 0; }
+  elif command -v osascript >/dev/null; then
+    osascript -e 'on run {p}' -e 'tell application "Finder" to delete (POSIX file p as alias)' -e 'end run' "$p" >/dev/null \
+      && { printf '  in the Trash: %s\n' "$p"; return 0; }
+  fi
+  printf '  left: %s (drag it to the Trash in Finder)\n' "$p"
+  return 1
+}
+
+ask() {   # question → 0 when the answer is yes
+  [ "$YES" = 1 ] || [ "$DRY" = 1 ] && return 0
+  printf '%s Type yes to go ahead: ' "$1"
+  local a; read -r a || return 1
+  [ "$a" = yes ] || [ "$a" = y ]
+}
+
+# ── What to remove ───────────────────────────────────────────────────────────
+if [ "$LIST" = 1 ]; then
+  show
+  lib="$(library_paths)"
+  if [ -n "$lib" ]; then printf '\nThe library (mac-uninstall --library):\n'; sed 's/^/  /' <<< "$lib"; fi
+  exit 0
+fi
+
+if [ "$ALL" = 0 ] && [ "$LIB" = 0 ] && [ ${#NAMES[@]} -eq 0 ]; then
+  show
+  [ -s "$FOUND" ] || [ -n "$(library_paths)" ] || exit 0
+  printf '\nType the names of the pieces to remove (several, separated by commas),\n'
+  printf '"all" for every piece, "library" for the library and takes, or nothing to stop: '
+  read -r line || exit 0
+  [ -n "$line" ] || exit 0
+  IFS=',' read -ra picks <<< "$line"
+  for x in "${picks[@]}"; do
+    x="$(printf '%s' "$x" | sed 's/^ *//;s/ *$//')"
+    case "$(norm "$x")" in
+      all) ALL=1 ;; library) LIB=1 ;; everything) ALL=1; LIB=1 ;; "") ;;
+      *) NAMES+=("$x") ;;
+    esac
+  done
+fi
+
+GOING=()
+if [ "$ALL" = 1 ]; then
+  while IFS= read -r p; do [ -n "$p" ] && GOING+=("$p"); done <<< "$PIECES"
+else
+  for want in ${NAMES[@]+"${NAMES[@]}"}; do
+    hit=""
+    while IFS= read -r p; do [ "$(norm "$p")" = "$(norm "$want")" ] && hit="$p"; done <<< "$PIECES"
+    [ -n "$hit" ] || die "no installed piece is called $want (mac-uninstall --list shows them)"
+    GOING+=("$hit")
+  done
+fi
+
+BUNDLES=()
+for p in ${GOING[@]+"${GOING[@]}"}; do
+  while IFS= read -r b; do BUNDLES+=("$b"); done < <(awk -F'\t' -v p="$p" 'tolower($1)==tolower(p){print $3}' "$FOUND")
+done
+LIBRARY=()
+if [ "$LIB" = 1 ]; then while IFS= read -r l; do [ -n "$l" ] && LIBRARY+=("$l"); done < <(library_paths); fi
+
+if [ ${#BUNDLES[@]} -eq 0 ] && [ ${#LIBRARY[@]} -eq 0 ]; then
+  printf 'Nothing to remove.\n'; exit 0
+fi
+printf 'These go to the Trash:\n'
+for b in ${BUNDLES[@]+"${BUNDLES[@]}"} ${LIBRARY[@]+"${LIBRARY[@]}"}; do printf '  %s\n' "$b"; done
+if [ ${#LIBRARY[@]} -eq 0 ] && [ ${#BUNDLES[@]} -gt 0 ]; then
+  printf 'The library stays (your takes, styles and choices): mac-uninstall --library removes it.\n'
+fi
+ask "Nothing is deleted: Put Back in the Trash brings it back." || { printf 'Nothing moved.\n'; exit 0; }
+
+failed=0 au=0
+for b in ${BUNDLES[@]+"${BUNDLES[@]}"}; do
+  to_trash "$b" || failed=1
+  case "$b" in *.component) au=1 ;; esac
+done
+for l in ${LIBRARY[@]+"${LIBRARY[@]}"}; do to_trash "$l" || failed=1; done
+
+# The installer package's receipts for the pieces removed, so it doesn't think they are still there.
+if [ ${#GOING[@]} -gt 0 ] && command -v pkgutil >/dev/null && [ -z "$ROOT" ]; then
+  forget=()
+  for p in "${GOING[@]}"; do
+    while IFS= read -r r; do [ -n "$r" ] && forget+=("$r"); done < <(pkgutil --pkgs 2>/dev/null | grep "^$RECEIPTS\.$(norm "$p")\.")
+  done
+  if [ ${#forget[@]} -gt 0 ]; then
+    if [ "$DRY" = 1 ]; then printf '  would forget the receipts %s\n' "${forget[*]}"
+    else
+      printf 'Forgetting the installer'"'"'s receipts (%s); Terminal may ask for your password.\n' "${forget[*]}"
+      for r in "${forget[@]}"; do sudo pkgutil --forget "$r" >/dev/null || failed=1; done
+    fi
+  fi
+fi
+
+if [ "$au" = 1 ] && [ "$DRY" = 0 ]; then
+  killall -9 AudioComponentRegistrar 2>/dev/null || true
+  printf 'Audio Unit cache reset: restart Logic (or rescan in your host).\n'
+fi
+if [ "$LIB" = 1 ]; then
+  ICLOUD="$HOME/Library/Mobile Documents/iCloud~com~enkerli~mtilt"
+  [ -d "$ICLOUD" ] && printf 'Left: %s, the iCloud copy, which an iPad may still use. Remove it in Finder to have the library gone everywhere.\n' "$ICLOUD"
+  [ -d "$HOME/Library/Application Support/Enkerli/Library" ] && \
+    printf 'Left: %s, the library from before the suite was called MTILT.\n' "$HOME/Library/Application Support/Enkerli/Library"
+fi
+exit "$failed"
