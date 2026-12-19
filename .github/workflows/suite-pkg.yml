@@ -24,6 +24,7 @@ on:
     branches: [main]
     paths:
       - tools/make-pkg
+      - tools/mac-uninstall
       - tools/ci-builds
       - tools/ci-mac-bundles
       - .github/workflows/suite-pkg.yml
@@ -130,6 +131,28 @@ jobs:
           fi
           tools/make-pkg "${args[@]}" bundles
           cp bundles/SOURCES.txt dist/
+
+      # One package is installed on the runner and taken off again, end to end: the
+      # library component, the uninstaller it puts in /Applications/MTILT Suite, and
+      # mac-uninstall finding the piece in /Library and /Applications and moving it.
+      # MTILT_TRASH stands in for Finder, which a runner can't drive.
+      - name: Install and uninstall (Flue)
+        if: steps.fetch.outputs.ok == 'true' && matrix.piece == 'Flue'
+        run: |
+          set -euo pipefail
+          pkgutil --expand "dist/$PIECE.pkg" "$RUNNER_TEMP/x"
+          test -d "$RUNNER_TEMP/x/library.pkg" || { echo "no library component in the package"; exit 1; }
+          sudo installer -pkg "dist/$PIECE.pkg" -target /
+          u="/Applications/MTILT Suite/Uninstall MTILT Suite.command"
+          test -x "$u" || { echo "no uninstaller at $u"; exit 1; }
+          pkgutil --pkgs | grep com.enkerli.suite
+          "$u" --list | tee "$RUNNER_TEMP/list.txt"
+          grep -q "Flue" "$RUNNER_TEMP/list.txt" || { echo "the uninstaller doesn't see Flue"; exit 1; }
+          sudo env HOME="$HOME" MTILT_TRASH="$RUNNER_TEMP/trash" "$u" --yes flue
+          "$u" --list | tee "$RUNNER_TEMP/after.txt"
+          ! grep -q "Flue" "$RUNNER_TEMP/after.txt" || { echo "Flue is still installed"; exit 1; }
+          ! pkgutil --pkgs | grep -q "^com.enkerli.suite.flue\." || { echo "Flue's receipts are still there"; exit 1; }
+          ls "$RUNNER_TEMP/trash"
 
       - name: Upload the package
         if: steps.fetch.outputs.ok == 'true'

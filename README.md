@@ -82,6 +82,17 @@ never asks for access to Downloads. Packages are notarized, so nothing needs
 its quarantine flag cleared. For plug-ins you built yourself, use
 [`mac-install`](tools/mac-install) instead.
 
+Every package also carries **MTILT library and uninstaller**, ticked and
+first in Customize. It makes the suite library's folders in your home folder
+(nothing already there is changed) and puts **Uninstall MTILT Suite** in
+`/Applications/MTILT Suite`. Open that to see what is installed and move the
+pieces you name to the Trash, every format of each. Finder asks for your
+password for what the package put in `/Library`. Your library (takes, styles,
+choices) stays unless you also type `library`, and its iCloud copy always
+stays. The same script is [`tools/mac-uninstall`](tools/mac-uninstall)
+(`--list`, `--all`, `--library`, `--dry-run`); it also removes what
+`mac-install` put in your own `~/Library`.
+
 ### Other platforms
 
 ```bash
