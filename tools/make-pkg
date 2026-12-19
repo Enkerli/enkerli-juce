@@ -45,9 +45,13 @@
 #
 # Signing: each bundle is signed inside out with the hardened runtime and a
 # timestamp, keeping the entitlements it was built with (minus get-task-allow,
-# which notarization refuses); apps also get audio input, which macOS needs
-# before a hardened app can open the microphone. Unsigned packages still
-# install, but macOS makes people allow them in System Settings first.
+# which notarization refuses). An app that asks for the microphone (its
+# Info.plist has NSMicrophoneUsageDescription: Vane, Vane FX, Cushion) also
+# gets audio input, which macOS needs before a hardened app can open it.
+# Until 2026-12-19 every app got it, needed or not (security audit
+# 2026-12-13, finding 7); an app that never records shouldn't be able to ask.
+# Unsigned packages still install, but macOS makes people allow them in
+# System Settings first.
 #
 # Needs macOS with Xcode's command line tools (pkgbuild, productbuild,
 # codesign, notarytool, stapler).
@@ -144,13 +148,18 @@ chmod +x "$WORK/scripts-au/postinstall"
 
 # ── Sign one bundle inside out ───────────────────────────────────────────
 KC=(); [ -n "$KEYCHAIN" ] && KC=(--keychain "$KEYCHAIN")
+# Whether an app bundle says it uses the microphone. JUCE writes the key when
+# a target sets MICROPHONE_PERMISSION_ENABLED; a DPF app would write it the same way.
+wants_microphone() {   # path to .app
+  /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$1/Contents/Info.plist" >/dev/null 2>&1
+}
 sign_one() {   # path is_app
   local p="$1" app="$2" ent="$WORK/ent.plist"
   rm -f "$ent"
   codesign -d --entitlements - --xml "$p" > "$ent" 2>/dev/null || true
   [ -s "$ent" ] || printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict/></plist>\n' > "$ent"
   /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.get-task-allow' "$ent" >/dev/null 2>&1 || true
-  if [ "$app" = 1 ]; then
+  if [ "$app" = 1 ] && wants_microphone "$p"; then
     /usr/libexec/PlistBuddy -c 'Add :com.apple.security.device.audio-input bool true' "$ent" >/dev/null 2>&1 \
       || /usr/libexec/PlistBuddy -c 'Set :com.apple.security.device.audio-input true' "$ent"
   fi
