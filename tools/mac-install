@@ -104,9 +104,22 @@ fi
 MANIFEST="$("$HERE/suite-build" --list 2>/dev/null | awk 'NR > 1 && NF >= 2 { print $1 "\t" $2 }')"
 [ -n "$MANIFEST" ] || die "suite-build --list gave nothing"
 
+# The suite checkout, found as suite-build finds it: the manifest still says
+# music-suite/plugins/… for Consort and GloriArp, but the repo and its usual
+# folder are mtilt-suite now. Without this, an old music-suite clone beside it
+# was searched instead, and Consort.app and GloriArp.app read as "nothing built".
+SUITE_CHECKOUT="${MTILT_SUITE:-${MUSIC_SUITE:-}}"
+if [ -z "$SUITE_CHECKOUT" ]; then
+  if   [ -f "$SUITE_ROOT/mtilt-suite/package.json" ]; then SUITE_CHECKOUT="$SUITE_ROOT/mtilt-suite"
+  elif [ -f "$SUITE_ROOT/music-suite/package.json" ]; then SUITE_CHECKOUT="$SUITE_ROOT/music-suite"; fi
+fi
+
 resolve_dir() {   # dir under SUITE_ROOT, tolerant of case at the top level
   local top="${1%%/*}" rest="" hit
   [ "$top" != "$1" ] && rest="/${1#*/}"
+  case "$1" in music-suite/*)
+    [ -n "$SUITE_CHECKOUT" ] && [ -d "$SUITE_CHECKOUT$rest" ] && { printf '%s\n' "$SUITE_CHECKOUT$rest"; return 0; } ;;
+  esac
   [ -d "$SUITE_ROOT/$1" ] && { printf '%s\n' "$SUITE_ROOT/$1"; return 0; }
   hit="$(find "$SUITE_ROOT" -maxdepth 1 -iname "$top" -type d | head -1)"
   [ -n "$hit" ] && [ -d "$hit$rest" ] && { printf '%s\n' "$hit$rest"; return 0; }
