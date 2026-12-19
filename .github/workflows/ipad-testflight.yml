@@ -62,7 +62,7 @@ jobs:
           WANT: ${{ inputs.pieces || 'PitchFold' }}
         # piece | repo | CMake target base | extra cmake args
         # Only JUCE pieces built by CMake are here. The DPF pieces (Consort,
-        # GloriArp, Twirl) build through their own apple/build.sh and would
+        # GloriArp, Take Player, Twirl) build through their own apple/build.sh and would
         # need its own step; Vane's private models are not in CI at all.
         run: |
           set -euo pipefail

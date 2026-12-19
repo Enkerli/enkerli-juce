@@ -68,8 +68,8 @@ and what happens on the iPad (next section).
    test an unmerged branch.
 3. **TestFlight builds expire after 90 days.** Something has to run at least
    that often, or the apps stop opening.
-4. **Thirteen more pieces.** The table in the workflow has one row. The JUCE
-   pieces should each be one row. Consort, GloriArp and Twirl build through
+4. **Fourteen more pieces.** The table in the workflow has one row. The JUCE
+   pieces should each be one row. Consort, GloriArp, the Take Player and Twirl build through
    `apple/build.sh` and need their own step. Vane's waveguide models for
    Frankensax are private and not in CI at all.
 
