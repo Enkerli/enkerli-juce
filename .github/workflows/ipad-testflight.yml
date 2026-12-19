@@ -89,7 +89,7 @@ jobs:
       TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout piece
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with:
           repository: ${{ matrix.repo }}
           submodules: recursive
@@ -98,12 +98,12 @@ jobs:
       # Same sibling layout as build-plugin.yml: the WebUI source is read from
       # ../music-suite at CMake time.
       - name: Checkout mtilt-suite (WebUI source)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with:
           repository: Enkerli/mtilt-suite
           path: music-suite
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4
         with:
           node-version: 20
 

@@ -32,7 +32,7 @@ jobs:
       windows: ${{ steps.list.outputs.windows }}
       version: ${{ steps.list.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
       - id: list
         run: |
           echo "linux=$(tools/ci-builds --list --platform linux | jq -c '["MTILT Suite"] + .')" >> "$GITHUB_OUTPUT"
@@ -52,7 +52,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
       - name: Fetch the Linux builds
         id: fetch
         run: |
@@ -87,7 +87,13 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq ./dist/*.deb
           dpkg -L "$(dpkg-deb -f dist/*.deb Package)" | head -50
-      - uses: actions/upload-artifact@v4
+      # A musicker can check what they downloaded against these (security audit
+      # 2026-12-13, finding 11): `sha256sum -c SHA256SUMS.txt` beside the files.
+      - name: Checksums
+        if: steps.fetch.outputs.ok == 'true'
+        working-directory: dist
+        run: sha256sum *.deb *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         if: steps.fetch.outputs.ok == 'true'
         with:
           name: ${{ steps.fetch.outputs.slug }}-linux
@@ -110,7 +116,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
       - name: Fetch the Windows builds
         id: fetch
         run: |
@@ -149,7 +155,15 @@ jobs:
           exe="$(ls dist/*-setup.exe)"
           "$exe" //VERYSILENT //SUPPRESSMSGBOXES //NORESTART //LOG="$(cygpath -w "$RUNNER_TEMP/setup.log")"
           ls "/c/Program Files/Common Files/VST3" "/c/Program Files/Common Files/CLAP" "/c/Program Files/Enkerli" 2>/dev/null || true
-      - uses: actions/upload-artifact@v4
+      # The setup.exe is unsigned, so Windows warns (SmartScreen). Until it is
+      # signed, a checksum is how a musicker checks they got what CI built
+      # (security audit 2026-12-13, finding 11). In PowerShell:
+      # Get-FileHash .\<name>-setup.exe  and compare with SHA256SUMS.txt.
+      - name: Checksums
+        if: steps.fetch.outputs.ok == 'true'
+        working-directory: dist
+        run: sha256sum *.exe > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         if: steps.fetch.outputs.ok == 'true'
         with:
           name: ${{ steps.fetch.outputs.slug }}-windows
@@ -157,3 +171,4 @@ jobs:
           path: |
             dist/*.exe
             dist/SOURCES.txt
+            dist/SHA256SUMS.txt

@@ -40,7 +40,7 @@ jobs:
     outputs:
       pieces: ${{ steps.list.outputs.pieces }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
       - id: list
         run: echo "pieces=$(tools/ci-builds --list --platform mac | jq -c '["MTILT Suite"] + .')" >> "$GITHUB_OUTPUT"
 
@@ -58,8 +58,7 @@ jobs:
       HAS_SIGNING: ${{ secrets.MACOS_CERTS_P12 != '' }}
       HAS_NOTARY: ${{ secrets.NOTARY_KEY_P8 != '' }}
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
       # A piece whose builds CI no longer keeps (14 days) is skipped with a
       # warning rather than failing the run; a new run of its repo brings it back.
       - name: Fetch the Mac builds
@@ -156,7 +155,7 @@ jobs:
 
       - name: Upload the package
         if: steps.fetch.outputs.ok == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with:
           name: ${{ steps.fetch.outputs.slug }}-mac-pkg
           retention-days: 30
