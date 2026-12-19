@@ -60,6 +60,18 @@ on:
         type: boolean
         default: true
 
+# Read-only token for the whole build, whatever the caller's default is
+# (security audit 2026-12-13, finding 10). Nothing here writes to a repository;
+# artifacts upload through the runner, which needs no permission.
+permissions:
+  contents: read
+
+env:
+  # pluginval, fixed (finding 10). Sums of the release's own zips, taken 2026-12-19.
+  PLUGINVAL: v1.0.4
+  PLUGINVAL_SHA256_LINUX: c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebde14c2400b55352
+  PLUGINVAL_SHA256_WINDOWS: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+
 jobs:
   build:
     name: ${{ matrix.name }}
@@ -98,7 +110,7 @@ jobs:
             inputs.ios && ',{"os":"macos-latest","name":"iOS","ios":true}' || '')) }}
     steps:
       - name: Checkout plugin
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with:
           submodules: recursive
           path: plugin
@@ -106,14 +118,14 @@ jobs:
       # The WebUI source. The plugin CMake reads ../music-suite/apps/<app>, so
       # music-suite must sit next to the plugin checkout.
       - name: Checkout music-suite (WebUI source)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with:
           repository: Enkerli/mtilt-suite
           ref: ${{ inputs.music-suite-ref }}
           path: music-suite
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4
         with:
           node-version: 20
 
@@ -124,7 +136,9 @@ jobs:
       # The CMake WebUI step calls `npx esbuild` from the build dir, which won't
       # find music-suite's local copy — install it globally so it's on PATH.
       - name: Provide esbuild globally
-        run: npm install -g esbuild
+        # Pinned (security audit 2026-12-13, finding 10): unpinned, every run took
+        # whatever esbuild was newest. Same version as mtilt-suite's apps.
+        run: npm install -g esbuild@0.25.12
 
       - name: Linux build dependencies (JUCE + WebKitGTK + xvfb)
         if: matrix.linux
@@ -154,7 +168,7 @@ jobs:
       # generator, which has no launcher: it reaches ccache through wrapper
       # compilers set as Xcode's CC/CXX (next step).
       - name: ccache
-        uses: hendrikmuhs/ccache-action@v1.2
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af   # v1.2
         with:
           key: ${{ github.event.repository.name }}-${{ matrix.name }}
 
@@ -241,13 +255,18 @@ jobs:
       - name: Fetch pluginval (Linux)
         if: ${{ inputs.pluginval && matrix.linux }}
         run: |
-          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
+          # A fixed release with its checksum, not releases/latest with none
+          # (security audit 2026-12-13, finding 10). To move to a newer one,
+          # change PLUGINVAL in env below and both sums.
+          curl -sSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/$PLUGINVAL/pluginval_Linux.zip"
+          echo "$PLUGINVAL_SHA256_LINUX  pluginval.zip" | sha256sum -c -
           unzip -q pluginval.zip && chmod +x pluginval
 
       - name: Fetch pluginval (Windows)
         if: ${{ inputs.pluginval && matrix.windows }}
         run: |
-          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          curl -sSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/$PLUGINVAL/pluginval_Windows.zip"
+          echo "$PLUGINVAL_SHA256_WINDOWS  pluginval.zip" | sha256sum -c -
           # Git Bash on windows-latest stopped carrying unzip (Dec 2026: RND
           # Companion's main failed here with "unzip: command not found",
           # exit 127, after a clean build). 7-Zip is on the image, so it is
@@ -294,7 +313,7 @@ jobs:
       # the .app and .exe already listed, and identical paths are deduplicated.
       - name: Collect artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with:
           name: ${{ github.event.repository.name }}-${{ matrix.name }}
           if-no-files-found: warn
@@ -333,7 +352,7 @@ jobs:
 
       - name: Upload Mac bundles
         if: ${{ !matrix.linux && !matrix.windows && !matrix.ios }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with:
           name: ${{ github.event.repository.name }}-macOS-bundles
           if-no-files-found: warn
