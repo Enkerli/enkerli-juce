@@ -19,6 +19,7 @@ go to the suite's own host instead, under names that never change:
       linux/<slug>_amd64.deb                 e.g. linux/flue_amd64.deb
       linux/<slug>-linux-x86_64.tar.gz
       windows/<slug>-windows-x64-setup.exe
+      windows/<slug>-windows-x64-portable.zip   nothing to install
       sources/<slug>-<platform>.txt          which CI runs and commits went in
 
 The version is not in a file name on purpose: a link from a README, a forum
@@ -68,6 +69,7 @@ KINDS = {
     "deb": "Debian or Ubuntu package (.deb): sudo apt install ./FILE",
     "tar": "Any Linux (.tar.gz): unpack, then ./install.sh (no sudo needed)",
     "exe": "Windows setup (.exe): not signed yet, so Windows warns; More info, then Run anyway",
+    "zip": "Windows portable (.zip): nothing to install; unpack, run the apps from Apps, or Install plug-ins for me.cmd",
 }
 
 
@@ -118,6 +120,8 @@ def classify(folder: Path, platform: str, slug: str) -> list[tuple[str, Path, st
             found.append(("tar", f, f"linux/{slug}-linux-x86_64.tar.gz"))
         elif platform == "windows" and n.endswith("-windows-x64-setup.exe"):
             found.append(("exe", f, f"windows/{slug}-windows-x64-setup.exe"))
+        elif platform == "windows" and n.endswith("-windows-x64-portable.zip"):
+            found.append(("zip", f, f"windows/{slug}-windows-x64-portable.zip"))
         else:
             raise SystemExit(f"downloads-site: {folder.name}/{n} is not an installer this tool knows")
     kinds = [k for k, _, _ in found]
@@ -306,6 +310,7 @@ def self_test() -> None:
         put("flue-linux", "SHA256SUMS.txt",
             f"{hashlib.sha256(b'flue-deb').hexdigest()}  enkerli-flue_2026.12.19.7_amd64.deb\n".encode())
         put("flue-windows", "flue-2026.12.19.7-windows-x64-setup.exe", b"flue-exe")
+        put("flue-windows", "flue-2026.12.19.7-windows-x64-portable.zip", b"flue-zip")
         (inp / "github-pages").mkdir()  # not an installer artifact: skipped
         out = t / "out"
         m = build(inp, out, {"vane-fx": "Vane FX", "mtilt-suite": "MTILT Suite"},
@@ -316,6 +321,9 @@ def self_test() -> None:
         assert "linux/flue_amd64.deb" in paths                      # version gone from the name
         assert "linux/flue-linux-x86_64.tar.gz" in paths
         assert "windows/flue-windows-x64-setup.exe" in paths
+        assert "windows/flue-windows-x64-portable.zip" in paths
+        win = [f["path"] for f in m["files"] if f["slug"] == "flue" and f["platform"] == "windows"]
+        assert win[0].endswith("-setup.exe"), win                  # setup first, portable second
         assert (out / "mac/vane-fx.pkg").read_bytes() == b"vanefx-mac"
         assert (out / "sources/mtilt-suite-mac.txt").is_file()
         assert "mtilt-suite-mac.txt" in (out / "sources/index.html").read_text()

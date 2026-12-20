@@ -15,18 +15,40 @@
 #   --version X        default: today, as YYYY.MM.DD (up to four numbers)
 #   -o, --output DIR   default: dist
 #   --iscc PATH        Inno Setup's compiler, if not in its usual place
+#   --no-portable      build the setup.exe alone, no portable .zip
+#   --vc-redist DIR    Visual Studio's VC\Redist\MSVC\<version> folder (found
+#                      with vswhere when left out; skipped if none): its
+#                      runtime DLLs go beside each app, and its vc_redist.x64.exe
+#                      into the setup.exe, run when installing for everyone on a
+#                      computer that lacks that runtime or has an older one
 #
 # DIR is searched at any depth for *.vst3 (JUCE's bundle folder), *.clap, and
 # a standalone app: <piece>.exe next to the plug-ins' piece names, with any
 # .dll beside it.
 #
-# What comes out: <piece>-<version>-windows-x64-setup.exe (mtilt-suite-… for
-# the whole suite). Its Components page lists each piece with VST3, CLAP and
-# App under it, all ticked. VST3 goes to C:\Program Files\Common Files\VST3,
-# CLAP to ...\Common Files\CLAP, apps to C:\Program Files\Enkerli\<piece> with
-# a Start menu entry under MTILT Suite; it asks for administrator rights.
-# The suite's and a piece's installers put the same files in the same places,
-# so either can update the other's (each keeps its own uninstaller).
+# What comes out, in the output folder:
+#   <piece>-<version>-windows-x64-setup.exe (mtilt-suite-… for the whole suite)
+#     First it asks whether to install for everyone (administrator rights) or
+#     for you only (no administrator rights needed). Then a Select Components
+#     page: a list of ready-made choices at the top (Everything; VST3 and
+#     apps, no CLAP; plug-ins only; VST3 only; apps only) and, under it, each
+#     piece with VST3, CLAP and App to tick one by one.
+#       For everyone:  VST3 in C:\Program Files\Common Files\VST3, CLAP in
+#                      ...\Common Files\CLAP, apps in C:\Program Files\Enkerli
+#       For you only:  %LOCALAPPDATA%\Programs\Common\VST3 and ...\CLAP (where
+#                      VST3 and CLAP hosts look for one person's plug-ins),
+#                      apps in %LOCALAPPDATA%\Programs\Enkerli
+#     Apps get a Start menu entry under MTILT Suite. The suite's and a piece's
+#     installers put the same files in the same places, so either can update
+#     the other's (each keeps its own uninstaller).
+#     Silent installs take Inno Setup's switches, for example
+#       setup.exe /VERYSILENT /CURRENTUSER /TYPE=noclap
+#     (types: full, noclap, plugins, vst3, apps; or /COMPONENTS="flue\vst3,…").
+#   <piece>-<version>-windows-x64-portable.zip (unless --no-portable)
+#     Nothing to install: Apps\<piece>\<piece>.exe runs from where it is
+#     unpacked, VST3\ and CLAP\ can be added to a host's plug-in folders, and
+#     "Install plug-ins for me.cmd" copies them to the per-user folders above
+#     without administrator rights. See the README.txt inside.
 #
 # Unsigned for now: Windows SmartScreen shows "Windows protected your PC"
 # until the installer is signed (More info, then Run anyway).
@@ -39,7 +61,7 @@ slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | s
 ident() { slug "$1" | tr '-' '_'; }
 winpath() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 
-OUT="dist" TITLE="" VERSION="$(date +%Y.%m.%d)" DRY=0 ISSONLY=0 ISCC="" DIRS=() ONLY=()
+OUT="dist" TITLE="" VERSION="$(date +%Y.%m.%d)" DRY=0 ISSONLY=0 PORTABLE=1 ISCC="" VCREDIST="" DIRS=() ONLY=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -o|--output) OUT="$2"; shift ;;
@@ -49,6 +71,8 @@ while [ $# -gt 0 ]; do
     --iscc) ISCC="$2"; shift ;;
     --dry-run) DRY=1 ;;
     --iss-only) ISSONLY=1 ;;
+    --no-portable) PORTABLE=0 ;;
+    --vc-redist) VCREDIST="$2"; shift ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1 (see --help)" ;;
     *) DIRS+=("$1") ;;
@@ -91,8 +115,9 @@ done | while IFS= read -r f; do
   name="$(basename "$f" .exe)"
   if cut -f1 "$LIST.plug" | grep -qxF -- "$name"; then printf '%s\t%s\t%s\n' "$name" app "$f"; fi
 done > "$LIST.app"
-# One build per piece and format: a Release build wins over a Debug one.
-cat "$LIST.plug" "$LIST.app" | awk -F'\t' '{ print ($3 ~ /\/Debug\//) "\t" $0 }' \
+# One build per piece and format: Release first, then MinSizeRel, then
+# RelWithDebInfo, then Debug (CI keeps all four for some pieces).
+cat "$LIST.plug" "$LIST.app" | awk -F'\t' '{ r = ($3 ~ /\/Debug\//) ? 3 : ($3 ~ /\/RelWithDebInfo\//) ? 2 : ($3 ~ /\/MinSizeRel\//) ? 1 : 0; print r "\t" $0 }' \
   | sort -t "$(printf '\t')" -k2,2f -k3,3 -k1,1n | cut -f2- | awk -F'\t' '!seen[$1 FS $2]++' > "$LIST"
 [ -s "$LIST" ] || die "no .vst3 or .clap found in ${DIRS[*]}${ONLY[0]:+ for ${ONLY[*]}}"
 
@@ -107,17 +132,56 @@ name="$base-$VERSION-windows-x64-setup"
 ISS="$OUT/$base.iss"
 q() { printf '%s' "$1" | sed 's/"/""/g'; }   # Inno strings double their quotes
 
+# ── The Microsoft C++ runtime (MSVCP140, VCRUNTIME140…) the builds load ───
+# Apps get its DLLs beside them, which needs no install; plug-ins load in a
+# host, so the runtime has to be on the computer: the setup.exe runs
+# Microsoft's vc_redist.x64.exe when installing for everyone.
+if [ -z "$VCREDIST" ]; then
+  vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+  if [ -x "$vswhere" ]; then
+    found="$("$vswhere" -latest -products '*' -find 'VC/Redist/MSVC/**/vc_redist.x64.exe' 2>&1 | tr -d '\r' || true)"
+    printf '%s\n' "$found" | sed 's/^/   vswhere: /'
+    v="$(printf '%s\n' "$found" | tr '\\' '/' | grep -E '/MSVC/[0-9]+\.[0-9]+\.[0-9]+/vc_redist\.x64\.exe$' | sort -V | tail -1 || true)"
+    if [ -n "$v" ]; then VCREDIST="$(dirname "$(cygpath "$v")")"; fi
+  fi
+fi
+CRT="" VCEXE="" VCVER=""
+if [ -n "$VCREDIST" ]; then
+  [ -d "$VCREDIST" ] || die "no folder $VCREDIST"
+  CRT="$(find "$VCREDIST/x64" -maxdepth 1 -type d -name 'Microsoft.VC14*.CRT' 2>/dev/null | sort | tail -1)"
+  [ -f "$VCREDIST/vc_redist.x64.exe" ] && VCEXE="$VCREDIST/vc_redist.x64.exe"
+  VCVER="$(basename "$VCREDIST")"   # 14.42.34433
+  printf '%s' "$VCVER" | grep -Eq '^14\.[0-9]+\.[0-9]+' || VCVER=""
+  say "Microsoft C++ runtime: ${CRT:-no DLLs} ${VCEXE:+and vc_redist.x64.exe }${VCVER:+($VCVER)}"
+else
+  say "no Visual Studio runtime found: apps go without its DLLs, setup.exe without vc_redist"
+fi
+crt_dlls() { [ -n "$CRT" ] || return 0; find "$CRT" -maxdepth 1 \( -iname 'msvcp140*.dll' -o -iname 'vcruntime140*.dll' \) | sort; }
+
 fmt_title() { case "$1" in vst3) echo "VST3" ;; clap) echo "CLAP" ;; app) echo "Standalone app" ;; esac; }
+has_fmt() { cut -f2 "$LIST" | grep -qx "$1"; }
+# Ready-made choices on the Select Components page, by format. A type is
+# offered only when its formats are in this installer (no CLAP, no "no CLAP").
+#   types_for FORMAT -> the types that tick it
+types_for() {
+  case "$1" in
+    vst3) echo "full noclap plugins vst3 custom" ;;
+    clap) echo "full plugins custom" ;;
+    app)  echo "full noclap apps custom" ;;
+  esac
+}
 {
   cat <<ISS
 ; Written by make-windows; compile with Inno Setup 6 (ISCC).
+; {auto…} folders are the all-users ones when installing for everyone and
+; the per-user ones (%LOCALAPPDATA%\\Programs\\…) when installing for one person.
 [Setup]
 AppId=$appid
 AppName=$TITLE
 AppVersion=$VERSION
 AppVerName=$TITLE $VERSION
 AppPublisher=Enkerli
-DefaultDirName={commonpf64}\\Enkerli\\$TITLE
+DefaultDirName={autopf}\\Enkerli\\$TITLE
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 UninstallDisplayName=$TITLE
@@ -128,6 +192,7 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=dialog commandline
 WizardStyle=modern
 VersionInfoVersion=$VERSION
 VersionInfoCompany=Enkerli
@@ -135,17 +200,37 @@ VersionInfoProductName=$TITLE
 
 [Types]
 Name: "full"; Description: "Everything"
-Name: "custom"; Description: "Choose what to install"; Flags: iscustom
-
-[Components]
 ISS
+  # Each ready-made choice ticks a set of formats; offer it only when that
+  # set, cut to the formats here, is new: not empty, not everything, not a
+  # choice already offered (a piece with VST3 and an app gets no "plug-ins").
+  present="$(cut -f2 "$LIST" | sort -u | paste -sd' ' -)"
+  seen="|$present|"
+  for t in noclap vst3 plugins apps; do
+    eff="$(for f in $present; do case " $(types_for "$f") " in *" $t "*) echo "$f" ;; esac; done | paste -sd' ' -)"
+    [ -n "$eff" ] || continue
+    case "$seen" in *"|$eff|"*) continue ;; esac
+    seen="$seen$eff|"
+    case "$eff" in
+      "app vst3") d="VST3 and standalone apps (no CLAP)" ;;
+      "clap vst3") d="Plug-ins only: VST3 and CLAP (no apps)" ;;
+      "app clap") d="CLAP and standalone apps (no VST3)" ;;
+      vst3) d="VST3 only" ;; clap) d="CLAP only" ;; app) d="Standalone apps only" ;;
+      *) d="$eff" ;;
+    esac
+    printf 'Name: "%s"; Description: "%s"\n' "$t" "$d"
+  done
+  echo 'Name: "custom"; Description: "Choose piece by piece"; Flags: iscustom'
+  printf '\n[Components]\n'
   prev=""
   while IFS="$(printf '\t')" read -r piece fmt src; do
     id="$(ident "$piece")"
     if [ "$id" != "$prev" ]; then
-      printf 'Name: "%s"; Description: "%s"; Types: full custom\n' "$id" "$(q "$piece")"; prev="$id"
+      ptypes="$(awk -F'\t' -v p="$piece" '$1==p{print $2}' "$LIST" \
+        | while read -r f; do types_for "$f"; done | tr ' ' '\n' | awk 'NF && !s[$0]++' | paste -sd' ' -)"
+      printf 'Name: "%s"; Description: "%s"; Types: %s\n' "$id" "$(q "$piece")" "@@$ptypes@@"; prev="$id"
     fi
-    printf 'Name: "%s\\%s"; Description: "%s"; Types: full custom\n' "$id" "$fmt" "$(fmt_title "$fmt")"
+    printf 'Name: "%s\\%s"; Description: "%s"; Types: %s\n' "$id" "$fmt" "$(fmt_title "$fmt")" "@@$(types_for "$fmt")@@"
   done < "$LIST"
   printf '\n[Files]\n'
   while IFS="$(printf '\t')" read -r piece fmt src; do
@@ -153,29 +238,159 @@ ISS
     case "$fmt" in
       vst3)
         if [ -d "$src" ]; then
-          printf 'Source: "%s\\*"; DestDir: "{commoncf64}\\VST3\\%s.vst3"; Components: %s\\vst3; Flags: ignoreversion recursesubdirs createallsubdirs\n' "$(q "$w")" "$(q "$piece")" "$id"
+          printf 'Source: "%s\\*"; DestDir: "{autocf}\\VST3\\%s.vst3"; Components: %s\\vst3; Flags: ignoreversion recursesubdirs createallsubdirs\n' "$(q "$w")" "$(q "$piece")" "$id"
         else
-          printf 'Source: "%s"; DestDir: "{commoncf64}\\VST3"; Components: %s\\vst3; Flags: ignoreversion\n' "$(q "$w")" "$id"
+          printf 'Source: "%s"; DestDir: "{autocf}\\VST3"; Components: %s\\vst3; Flags: ignoreversion\n' "$(q "$w")" "$id"
         fi ;;
       clap)
-        printf 'Source: "%s"; DestDir: "{commoncf64}\\CLAP"; Components: %s\\clap; Flags: ignoreversion\n' "$(q "$w")" "$id" ;;
+        printf 'Source: "%s"; DestDir: "{autocf}\\CLAP"; Components: %s\\clap; Flags: ignoreversion\n' "$(q "$w")" "$id" ;;
       app)
-        printf 'Source: "%s"; DestDir: "{commonpf64}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$w")" "$(q "$piece")" "$id"
+        printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$w")" "$(q "$piece")" "$id"
         for dll in "$(dirname "$src")"/*.dll; do
           [ -e "$dll" ] || continue
-          printf 'Source: "%s"; DestDir: "{commonpf64}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$(winpath "$dll")")" "$(q "$piece")" "$id"
+          printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$(winpath "$dll")")" "$(q "$piece")" "$id"
+        done
+        crt_dlls | while IFS= read -r dll; do
+          printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$(winpath "$dll")")" "$(q "$piece")" "$id"
         done ;;
     esac
   done < "$LIST"
+  if [ -n "$VCEXE" ]; then
+    printf 'Source: "%s"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: IsAdminInstallMode and VCRedistNeeded\n' "$(q "$(winpath "$VCEXE")")"
+  fi
+  if [ -n "$VCEXE" ]; then
+    printf '\n[Run]\n'
+    printf 'Filename: "{tmp}\\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Microsoft Visual C++ runtime the plug-ins need..."; Flags: waituntilterminated; Check: IsAdminInstallMode and VCRedistNeeded\n'
+  fi
+  if [ -n "$VCVER" ]; then
+    vmin="$(printf '%s' "$VCVER" | cut -d. -f2)"; vbld="$(printf '%s' "$VCVER" | cut -d. -f3)"
+    cat <<CODE
+
+[Code]
+// True when this computer lacks the Visual C++ 2015-2022 runtime (x64), or
+// has one older than $VCVER, the one these builds were made with.
+function VCRedistNeeded(): Boolean;
+var Installed, Minor, Bld: Cardinal;
+begin
+  Result := True;
+  if RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1)
+     and RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Minor', Minor)
+     and RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Bld', Bld) then
+    Result := (Minor < $vmin) or ((Minor = $vmin) and (Bld < $vbld));
+end;
+
+// Installing for one person can't install the runtime: say so at the end.
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssDone) and (not IsAdminInstallMode) and VCRedistNeeded then
+    SuppressibleMsgBox('The plug-ins need the Microsoft Visual C++ Redistributable (x64), which this computer lacks or has in an older version. '
+      + 'Installing for everyone adds it; otherwise get it from Microsoft: https://aka.ms/vs/17/release/vc_redist.x64.exe. '
+      + 'The standalone apps carry their own copy and work without it.', mbInformation, MB_OK, IDOK);
+end;
+CODE
+  fi
   printf '\n[Icons]\n'
   while IFS="$(printf '\t')" read -r piece fmt src; do
     [ "$fmt" = app ] || continue
     id="$(ident "$piece")"
-    printf 'Name: "{commonprograms}\\MTILT Suite\\%s"; Filename: "{commonpf64}\\Enkerli\\%s\\%s.exe"; Components: %s\\app\n' "$(q "$piece")" "$(q "$piece")" "$(q "$piece")" "$id"
+    printf 'Name: "{autoprograms}\\MTILT Suite\\%s"; Filename: "{autopf}\\Enkerli\\%s\\%s.exe"; Components: %s\\app\n' "$(q "$piece")" "$(q "$piece")" "$(q "$piece")" "$id"
   done < "$LIST"
-} > "$ISS"
+} > "$ISS.tmp"
+# Keep in each Types: list only the types that [Types] offers.
+OFFERED=" $(sed -n '/^\[Types\]/,/^\[Components\]/p' "$ISS.tmp" | grep -o '^Name: "[a-z0-9]*"' | sed 's/Name: "//;s/"//' | paste -sd' ' -) "
+awk -v offered="$OFFERED" '{
+  while (match($0, /@@[^@]*@@/)) {
+    inner = substr($0, RSTART + 2, RLENGTH - 4); n = split(inner, t, " "); keep = ""
+    for (i = 1; i <= n; i++) if (index(offered, " " t[i] " ")) keep = keep (keep == "" ? "" : " ") t[i]
+    $0 = substr($0, 1, RSTART - 1) keep substr($0, RSTART + RLENGTH)
+  }
+  print
+}' "$ISS.tmp" > "$ISS"
+rm -f "$ISS.tmp"
 say "wrote $ISS"
 [ "$ISSONLY" = 1 ] && exit 0
+
+# ── The portable .zip: nothing to install ─────────────────────────────────
+#   <Title> <version>\Apps\<piece>\<piece>.exe (+ its .dll)   VST3\  CLAP\
+#   Install plug-ins for me.cmd / Remove plug-ins for me.cmd   README.txt
+build_portable() {
+  local pname="$base-$VERSION-windows-x64-portable" top="$TITLE $VERSION" work
+  work="$(mktemp -d)"; local root="$work/$top"
+  mkdir -p "$root"
+  while IFS="$(printf '\t')" read -r piece fmt src; do
+    case "$fmt" in
+      vst3) mkdir -p "$root/VST3"; cp -a "$src" "$root/VST3/" ;;
+      clap) mkdir -p "$root/CLAP"; cp -a "$src" "$root/CLAP/" ;;
+      app)
+        mkdir -p "$root/Apps/$piece"; cp -a "$src" "$root/Apps/$piece/"
+        for dll in "$(dirname "$src")"/*.dll; do [ -e "$dll" ] && cp -a "$dll" "$root/Apps/$piece/"; done
+        crt_dlls | while IFS= read -r dll; do cp -a "$dll" "$root/Apps/$piece/"; done ;;
+    esac
+  done < "$LIST"
+  # Windows wants CRLF in .cmd and .txt files.
+  crlf() { sed 's/$/\r/'; }
+  crlf > "$root/Install plug-ins for me.cmd" <<'CMD'
+@echo off
+rem Copies the VST3 and CLAP plug-ins in this folder to your own plug-in
+rem folders, where VST3 and CLAP hosts look for them. No administrator rights.
+setlocal
+set "HERE=%~dp0"
+set "DEST=%LOCALAPPDATA%\Programs\Common"
+if exist "%HERE%VST3\" (
+  echo VST3 to %DEST%\VST3
+  xcopy "%HERE%VST3" "%DEST%\VST3\" /E /I /Y /Q >nul
+)
+if exist "%HERE%CLAP\" (
+  echo CLAP to %DEST%\CLAP
+  xcopy "%HERE%CLAP" "%DEST%\CLAP\" /E /I /Y /Q >nul
+)
+echo Done. Rescan plug-ins in your host to see them.
+pause
+CMD
+  crlf > "$root/Remove plug-ins for me.cmd" <<'CMD'
+@echo off
+rem Removes from your own plug-in folders the plug-ins this folder holds.
+setlocal
+set "HERE=%~dp0"
+set "DEST=%LOCALAPPDATA%\Programs\Common"
+if exist "%HERE%VST3\" for /d %%P in ("%HERE%VST3\*") do (
+  echo removing %DEST%\VST3\%%~nxP
+  rmdir /s /q "%DEST%\VST3\%%~nxP" 2>nul
+)
+if exist "%HERE%CLAP\" for %%P in ("%HERE%CLAP\*") do (
+  echo removing %DEST%\CLAP\%%~nxP
+  del /q "%DEST%\CLAP\%%~nxP" 2>nul
+)
+echo Done.
+pause
+CMD
+  {
+    printf '%s %s for Windows (x64), portable\n\n' "$TITLE" "$VERSION"
+    printf 'Holds: %s\n\n' "$(cut -f1 "$LIST" | awk '!s[$0]++' | paste -sd, - | sed 's/,/, /g')"
+    printf 'Nothing here needs installing or administrator rights.\n\n'
+    printf 'Standalone apps\n  Open Apps\\<piece>\\<piece>.exe. The folder can live anywhere: a USB key,\n  Documents, the Desktop. Keep each .exe next to the files beside it.\n\n'
+    printf 'Plug-ins, three ways\n'
+    printf '  1. Run "Install plug-ins for me.cmd": it copies VST3 and CLAP to\n     %%LOCALAPPDATA%%\\Programs\\Common\\VST3 and ...\\CLAP, the folders hosts\n     search for one person. "Remove plug-ins for me.cmd" takes them out.\n'
+    printf '  2. Or add this folder'"'"'s VST3 and CLAP folders to your host'"'"'s plug-in\n     locations (Bitwig: Settings, Locations; REAPER: Preferences, Plug-ins).\n'
+    printf '  3. Or use the setup.exe of the same name, for everyone or for you only.\n\n'
+    printf 'Windows may say "Windows protected your PC" (the files are not signed\n'
+    printf 'yet): More info, then Run anyway. If an app opens with an empty window,\n'
+    printf 'install the Microsoft Edge WebView2 Runtime, which Windows 11 already has.\n\n'
+    printf 'The apps carry the Microsoft C++ runtime files they need. The plug-ins\n'
+    printf 'load inside your host, so they need the Microsoft Visual C++\n'
+    printf 'Redistributable (x64) on the computer; most computers with a music host\n'
+    printf 'have it. If a host says a plug-in failed to load, install it from\n'
+    printf 'https://aka.ms/vs/17/release/vc_redist.x64.exe (or use the setup.exe,\n'
+    printf 'for everyone, which adds it).\n'
+  } | crlf > "$root/README.txt"
+  rm -f "$OUT/$pname.zip"
+  if command -v 7z >/dev/null; then (cd "$work" && 7z a -tzip -bd -mx=7 "$OUT/$pname.zip" "$top" >/dev/null)
+  elif command -v zip >/dev/null; then (cd "$work" && zip -qr -9 "$OUT/$pname.zip" "$top")
+  else powershell -NoProfile -Command "Compress-Archive -Path '$(winpath "$root")' -DestinationPath '$(winpath "$OUT/$pname.zip")'"; fi
+  rm -rf "$work"
+  say "built $pname.zip ($(du -h "$OUT/$pname.zip" | cut -f1 | tr -d ' '))"
+}
+[ "$PORTABLE" = 1 ] && build_portable
 
 if [ -z "$ISCC" ]; then
   for c in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe" "$(command -v iscc 2>/dev/null || true)"; do
