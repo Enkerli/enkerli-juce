@@ -384,15 +384,18 @@ done
 if [ "$UNINST" = 1 ]; then SYS_RCPT+=("$RECEIPTS.library"); HOME_RCPT+=("$RECEIPTS.library"); fi
 
 # The installer package's receipts for the copies removed, so it doesn't think they are still there.
+# (The lists are read whole first: grep -q stopping early would fail the pipe, with pipefail.)
 if command -v pkgutil >/dev/null && [ -z "$ROOT" ]; then
+  mine="$(pkgutil --volume "$HOME" --pkgs 2>/dev/null || true)"
+  theirs="$(pkgutil --pkgs 2>/dev/null || true)"
   for r in ${HOME_RCPT[@]+"${HOME_RCPT[@]}"}; do
-    pkgutil --volume "$HOME" --pkgs 2>/dev/null | grep -qxF "$r" || continue
+    grep -qxF "$r" <<< "$mine" || continue
     if [ "$DRY" = 1 ]; then printf '  would forget the receipt %s (yours)\n' "$r"
     else pkgutil --volume "$HOME" --forget "$r" >/dev/null || failed=1; fi
   done
   forget=()
   for r in ${SYS_RCPT[@]+"${SYS_RCPT[@]}"}; do
-    pkgutil --pkgs 2>/dev/null | grep -qxF "$r" && forget+=("$r")
+    if grep -qxF "$r" <<< "$theirs"; then forget+=("$r"); fi
   done
   if [ ${#forget[@]} -gt 0 ]; then
     if [ "$DRY" = 1 ]; then printf '  would forget the receipts %s\n' "${forget[*]}"
