@@ -31,17 +31,26 @@
 # (com.enkerli.suite.library), first in Customize and ticked: it makes the
 # suite library's folders for the account installing (Application
 # Support/MTILT/Library with items/ and changes/, Music/MTILT/Takes, and a note
-# saying what they are), changing nothing already there, and puts
-# "Uninstall MTILT Suite.command" (tools/mac-uninstall) in
-# /Applications/MTILT Suite. Uninstalling the plug-ins leaves the library;
-# the uninstaller asks about it separately (mtilt-suite LIBRARY_SPEC §12).
+# saying what they are), changing nothing already there, and puts the app
+# "Uninstall MTILT Suite" in the MTILT Suite folder of Applications. That app
+# (tools/mac-uninstaller, compiled here with osacompile) asks in windows what
+# to remove, in both places, and offers to clean up pieces installed twice;
+# tools/mac-uninstall, in its Resources, does the work and is the Terminal
+# version. Uninstalling the plug-ins leaves the library; the uninstaller asks
+# about it separately (mtilt-suite LIBRARY_SPEC §12).
 #
-# Where things go: plug-ins into /Library/Audio/Plug-Ins/{Components,VST3,CLAP},
-# apps into /Applications, for every account on the Mac; Installer asks for
-# an admin password once. Each bundle is its own small package
-# (com.enkerli.suite.<piece>.<format>), marked not relocatable so Installer
-# never "upgrades" a copy it finds in a build folder. After an AU install,
-# macOS's Audio Unit cache is reset.
+# Where things go: Installer's "Destination Select" page asks.
+#   Install for all users of this computer (an administrator's password):
+#     plug-ins into /Library/Audio/Plug-Ins/{Components,VST3,CLAP}, apps and
+#     the MTILT Suite folder into /Applications
+#   Install for me only (no password):
+#     plug-ins into ~/Library/Audio/Plug-Ins/{Components,VST3,CLAP}, apps and
+#     the MTILT Suite folder into ~/Applications
+# From Terminal: sudo installer -pkg X.pkg -target / for everyone, or
+# installer -pkg X.pkg -target CurrentUserHomeDirectory for you only.
+# Each bundle is its own small package (com.enkerli.suite.<piece>.<format>),
+# marked not relocatable so Installer never "upgrades" a copy it finds in a
+# build folder. After an AU install, macOS's Audio Unit cache is reset.
 #
 # Signing: each bundle is signed inside out with the hardened runtime and a
 # timestamp, keeping the entitlements it was built with (minus get-task-allow,
@@ -100,7 +109,7 @@ if [ -n "$NOTARY_PROFILE" ] || [ -n "$NOTARY_KEY" ]; then
   fi
 fi
 if [ "$DRY" = 0 ]; then
-  for t in pkgbuild productbuild codesign lipo /usr/libexec/PlistBuddy; do
+  for t in pkgbuild productbuild codesign lipo osacompile plutil /usr/libexec/PlistBuddy; do
     command -v "$t" >/dev/null || die "$t not found; this runs on macOS with Xcode's command line tools"
   done
 fi
@@ -212,28 +221,52 @@ done < "$LIST"
 # in their home folder, so the folders must be theirs).
 LIBID="$ID_PREFIX.library"
 mkdir -p "$WORK/stage/library/MTILT Suite" "$WORK/scripts-lib"
-cp "$HERE/mac-uninstall" "$WORK/stage/library/MTILT Suite/Uninstall MTILT Suite.command"
-chmod 755 "$WORK/stage/library/MTILT Suite/Uninstall MTILT Suite.command"
+UAPP="$WORK/stage/library/MTILT Suite/Uninstall MTILT Suite.app"
+osacompile -o "$UAPP" "$HERE/mac-uninstaller/Uninstall MTILT Suite.applescript"
+cp "$HERE/mac-uninstall" "$UAPP/Contents/Resources/mac-uninstall"
+chmod 755 "$UAPP/Contents/Resources/mac-uninstall"
+UPL="$UAPP/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string "$ID_PREFIX.uninstaller" "$UPL"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$UPL"
+plutil -replace NSAppleEventsUsageDescription \
+       -string "Uninstall MTILT Suite asks Finder to move what you choose to the Trash, so Put Back can bring it back." "$UPL"
+if [ -n "$APP_ID" ]; then
+  # Hardened like the rest, and allowed to send Apple events (to Finder, for the Trash).
+  say "sign Uninstall MTILT Suite"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>com.apple.security.automation.apple-events</key><true/></dict></plist>\n' > "$WORK/uninstaller.entitlements"
+  codesign --force --timestamp --options runtime --entitlements "$WORK/uninstaller.entitlements" \
+           --sign "$APP_ID" ${KC[@]+"${KC[@]}"} "$UAPP"
+  codesign --verify --strict --deep "$UAPP"
+fi
 cat > "$WORK/scripts-lib/postinstall" <<'SH'
 #!/bin/sh
 # The suite library's folders, for the person installing; nothing already there is changed.
-who="$(stat -f%Su /dev/console 2>/dev/null)"
-[ -n "$who" ] && [ "$who" != root ] || exit 0
-home="$(dscl . -read "/Users/$who" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //')"
+# Installing for everyone runs this as root (so it acts as the person at the
+# screen); installing for you only runs it as you.
+if [ "$(id -u)" = 0 ]; then
+  who="$(stat -f%Su /dev/console 2>/dev/null)"
+  [ -n "$who" ] && [ "$who" != root ] || exit 0
+  home="$(dscl . -read "/Users/$who" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //')"
+  run_as() { sudo -u "$who" "$@"; }
+else
+  home="$HOME"
+  run_as() { "$@"; }
+fi
 [ -d "$home" ] || exit 0
 lib="$home/Library/Application Support/MTILT/Library"
-sudo -u "$who" mkdir -p "$lib/items" "$lib/changes" "$home/Music/MTILT/Takes"
+run_as mkdir -p "$lib/items" "$lib/changes" "$home/Music/MTILT/Takes"
 if [ ! -e "$lib/About this folder.txt" ]; then
-  sudo -u "$who" tee "$lib/About this folder.txt" >/dev/null <<'TXT'
+  run_as tee "$lib/About this folder.txt" >/dev/null <<'TXT'
 This is the MTILT Suite library: what the suite's plugins and apps keep
 (takes, styles, choices, progressions), one file per item in items/,
 and the edits made to them (tags, ratings, the trash) in changes/.
 Every piece of the suite reads and writes this same folder.
 
 Removing a plugin leaves this folder where it is: it is your material.
-To remove it too, open /Applications/MTILT Suite/Uninstall MTILT Suite.command
-and type "library" (it moves this folder and your takes to the Trash;
-nothing is deleted).
+To remove it too, open Uninstall MTILT Suite (in the MTILT Suite folder of
+Applications, or of Applications in your home folder), choose Remove, then
+"Your MTILT library". It moves this folder and your takes to the Trash;
+nothing is deleted.
 TXT
 fi
 exit 0
@@ -241,6 +274,7 @@ SH
 chmod +x "$WORK/scripts-lib/postinstall"
 plist="$WORK/library.plist"
 pkgbuild --analyze --root "$WORK/stage/library" "$plist" >/dev/null
+i=0; while /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$plist" 2>/dev/null; do i=$((i+1)); done
 pkgbuild --quiet --root "$WORK/stage/library" --component-plist "$plist" --identifier "$LIBID" --version "$VERSION" \
          --install-location /Applications --scripts "$WORK/scripts-lib" "$WORK/pkgs/library.pkg"
 
@@ -251,25 +285,42 @@ EX="$(head -1 "$WORK/made" | cut -f1)"
 cat > "$WORK/resources/readme.txt" <<TXT
 $TITLE $VERSION
 
-Plug-ins go to /Library/Audio/Plug-Ins (Components, VST3, CLAP) and apps to
-/Applications, for every account on this Mac. Customize lets you leave out
-pieces or formats. Restart Logic, or rescan in your host, to see changes.
+WHERE TO INSTALL
+The next page, Destination Select, asks where:
 
-$([ "$ARCHS" = arm64 ] && echo "These builds are for Apple Silicon Macs only.")
+  Install for all users of this computer
+    Plug-ins in /Library/Audio/Plug-Ins (Components, VST3, CLAP),
+    apps in /Applications. Asks for an administrator's password.
 
+  Install for me only
+    Plug-ins in ~/Library/Audio/Plug-Ins (Components, VST3, CLAP),
+    apps in ~/Applications, in your home folder. No password.
+
+Hosts (Logic, Bitwig, Live...) find both. Choose one and keep to it: a piece
+installed in both places is two copies, and a host may show the older one.
+If that happens, Uninstall MTILT Suite's "Clean Up Duplicates" keeps the
+newest copy of each.
+
+Customize lets you leave out pieces or formats. Restart Logic, or rescan in
+your host, to see changes.
+$([ "$ARCHS" = arm64 ] && printf '\nThese builds are for Apple Silicon Macs only.\n')
 MTILT library (ticked, first in Customize) makes the suite library's folders
-for you, where every piece keeps your takes, styles and choices, and puts
-"Uninstall MTILT Suite" in /Applications/MTILT Suite.
+for you, where every piece keeps your takes, styles and choices, and puts the
+app "Uninstall MTILT Suite" in an MTILT Suite folder of the Applications
+folder you chose.
 
-To remove pieces later, open /Applications/MTILT Suite/Uninstall MTILT Suite.command.
-It lists what is installed and moves what you name to the Trash ($EX, say, in
-every format). Your library stays unless you also type "library".
+UNINSTALLING
+Open Uninstall MTILT Suite. It shows what is installed, in both places, and
+moves what you choose to the Trash ($EX, say, in every format), asking for
+the password only for what was installed for all users. Nothing is deleted:
+Put Back in the Trash brings it back. Your library stays unless you choose
+it too.
 TXT
 {
   printf '<?xml version="1.0" encoding="utf-8"?>\n<installer-gui-script minSpecVersion="2">\n'
   printf '  <title>%s</title>\n' "$(xml "$TITLE")"
   printf '  <options customize="always" require-scripts="false" hostArchitectures="%s"/>\n' "$ARCHS"
-  printf '  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>\n'
+  printf '  <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="true"/>\n'
   printf '  <allowed-os-versions><os-version min="11.0"/></allowed-os-versions>\n'
   printf '  <readme file="readme.txt" mime-type="text/plain"/>\n'
   printf '  <choices-outline>\n    <line choice="library"/>\n'
@@ -283,7 +334,7 @@ TXT
   done < "$WORK/made"
   printf '    </line>\n  </choices-outline>\n'
   printf '  <choice id="library" title="MTILT library and uninstaller" description="%s"><pkg-ref id="%s"/></choice>\n' \
-    "$(xml "The folders where every piece keeps your takes, styles and choices, and Uninstall MTILT Suite in /Applications/MTILT Suite.")" "$LIBID"
+    "$(xml "The folders where every piece keeps your takes, styles and choices, and the app Uninstall MTILT Suite, in an MTILT Suite folder of Applications.")" "$LIBID"
   printf '  <pkg-ref id="%s" version="%s" onConclusion="none">library.pkg</pkg-ref>\n' "$LIBID" "$VERSION"
   prev=""
   while IFS="$(printf '\t')" read -r piece fmt s id; do

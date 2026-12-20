@@ -135,7 +135,10 @@ place_name() {   # home|system [format] → how a person would say it
 }
 version_newer() {   # a b → 0 when version a is newer than b (both set, different)
   [ -n "$1" ] && [ "$1" != - ] && [ -n "$2" ] && [ "$2" != - ] && [ "$1" != "$2" ] || return 1
-  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]
+  # Number by number (1.10 > 1.9); not sort -V, which older Macs' sort lacks.
+  awk -v a="$1" -v b="$2" 'BEGIN { n = split(a, x, /[^0-9]+/); m = split(b, y, /[^0-9]+/)
+    for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
+    exit 1 }'
 }
 
 # ── Finding the pieces ──────────────────────────────────────────────────────
@@ -256,20 +259,28 @@ if [ "$LIST" = 1 ]; then
 fi
 
 # ── Moving to the Trash ──────────────────────────────────────────────────────
-# Finder, so Put Back works and Finder asks for the password a system folder needs.
-to_trash() {
-  local p="$1"
-  if [ "$DRY" = 1 ]; then printf '  would move %s\n' "$p"; return 0; fi
+# Finder, so Put Back works and Finder asks for the password a system folder
+# needs: all at once, so that is one question, not one per bundle.
+trash_all() {   # paths...
+  local p dest i
+  [ $# -gt 0 ] || return 0
+  if [ "$DRY" = 1 ]; then for p in "$@"; do printf '  would move %s\n' "$p"; done; return 0; fi
   if [ -n "${MTILT_TRASH:-}" ]; then
-    local dest="$MTILT_TRASH/$(basename "$p")" i=2
-    while [ -e "$dest" ]; do dest="$MTILT_TRASH/$(basename "$p") $i"; i=$((i + 1)); done   # as Finder does
-    mkdir -p "$MTILT_TRASH" && mv "$p" "$dest" && { printf '  in the Trash: %s\n' "$p"; return 0; }
+    mkdir -p "$MTILT_TRASH"
+    for p in "$@"; do
+      dest="$MTILT_TRASH/$(basename "$p")"; i=2
+      while [ -e "$dest" ]; do dest="$MTILT_TRASH/$(basename "$p") $i"; i=$((i + 1)); done   # as Finder does
+      mv "$p" "$dest" 2>/dev/null || true
+    done
   elif command -v osascript >/dev/null; then
-    osascript -e 'on run {p}' -e 'tell application "Finder" to delete (POSIX file p as alias)' -e 'end run' "$p" >/dev/null \
-      && { printf '  in the Trash: %s\n' "$p"; return 0; }
+    osascript -e 'on run argv' -e 'set l to {}' \
+              -e 'repeat with p in argv' -e 'set end of l to ((POSIX file (contents of p)) as alias)' -e 'end repeat' \
+              -e 'tell application "Finder" to delete l' -e 'end run' "$@" >/dev/null 2>&1 || true
   fi
-  printf '  left: %s (drag it to the Trash in Finder)\n' "$p"
-  return 1
+  for p in "$@"; do
+    if [ -e "$p" ]; then printf '  left: %s (drag it to the Trash in Finder)\n' "$p"
+    else printf '  in the Trash: %s\n' "$p"; fi
+  done
 }
 
 ask() {   # question → 0 when the answer is yes
@@ -359,17 +370,17 @@ if [ "$LIB" = 0 ] && [ ${#BUNDLES[@]} -gt 0 ]; then
 fi
 ask "Nothing is deleted: Put Back in the Trash brings it back." || { printf 'Nothing moved.\n'; exit 0; }
 
+GOING=()
+for b in ${BUNDLES[@]+"${BUNDLES[@]}"}; do GOING+=("${b##*"$TAB"}"); done
+trash_all ${GOING[@]+"${GOING[@]}"} ${LIBRARY[@]+"${LIBRARY[@]}"}
 failed=0 au=0 HOME_RCPT=() SYS_RCPT=()
+if [ "$DRY" = 0 ]; then for p in ${GOING[@]+"${GOING[@]}"} ${LIBRARY[@]+"${LIBRARY[@]}"}; do [ -e "$p" ] && failed=1; done; fi
 for b in ${BUNDLES[@]+"${BUNDLES[@]}"}; do
   IFS="$TAB" read -r name fmt place path <<< "$b"
-  if to_trash "$path"; then
-    case "$fmt" in AU) f=au; au=1 ;; VST3) f=vst3 ;; CLAP) f=clap ;; *) f=app ;; esac
-    if [ "$place" = home ]; then HOME_RCPT+=("$RECEIPTS.$(norm "$name").$f"); else SYS_RCPT+=("$RECEIPTS.$(norm "$name").$f"); fi
-  else
-    failed=1
-  fi
+  [ "$DRY" = 1 ] || [ ! -e "$path" ] || continue
+  case "$fmt" in AU) f=au; au=1 ;; VST3) f=vst3 ;; CLAP) f=clap ;; *) f=app ;; esac
+  if [ "$place" = home ]; then HOME_RCPT+=("$RECEIPTS.$(norm "$name").$f"); else SYS_RCPT+=("$RECEIPTS.$(norm "$name").$f"); fi
 done
-for l in ${LIBRARY[@]+"${LIBRARY[@]}"}; do to_trash "$l" || failed=1; done
 if [ "$UNINST" = 1 ]; then SYS_RCPT+=("$RECEIPTS.library"); HOME_RCPT+=("$RECEIPTS.library"); fi
 
 # The installer package's receipts for the copies removed, so it doesn't think they are still there.
