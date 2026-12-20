@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""downloads-site: turn the installer workflows' artifacts into the folder that
+https://mtilt.ca/downloads/ serves.
+
+Why this exists. The installers (suite-pkg.yml, installers-linux-windows.yml)
+end up as GitHub Actions artifacts: downloading one needs a GitHub sign-in, and
+they expire after 30 days. A musicker on the landing page needs a link that
+works without an account and still works next month. GitHub Releases would do
+that, but every release is a tag, and tags are Alex's call. So the installers
+go to the suite's own host instead, under names that never change:
+
+    downloads/
+      index.html             every piece, every platform, sizes and checksums
+      downloads.css          its look (no script anywhere on the page)
+      latest.json            the same list for machines: the landing page's
+                             build reads it to draw its Download section
+      SHA256SUMS.txt         `shasum -a 256 -c SHA256SUMS.txt` beside the files
+      mac/<slug>.pkg                         e.g. mac/mtilt-suite.pkg
+      linux/<slug>_amd64.deb                 e.g. linux/flue_amd64.deb
+      linux/<slug>-linux-x86_64.tar.gz
+      windows/<slug>-windows-x64-setup.exe
+      sources/<slug>-<platform>.txt          which CI runs and commits went in
+
+The version is not in a file name on purpose: a link from a README, a forum
+post or the landing page keeps pointing at the newest build. The build number
+is in latest.json, on index.html, and inside each installer.
+
+    downloads-site IN OUT [--names NAMES.json] [--build PLATFORM=VERSION ...]
+                         [--base URL]
+
+IN holds one folder per artifact, as `gh run download` leaves them:
+<slug>-mac-pkg/, <slug>-linux/, <slug>-windows/. NAMES.json maps a slug to the
+piece's name as people read it ({"vane-fx": "Vane FX"}); without it a slug is
+title-cased. OUT is written fresh (it must not exist, or be empty).
+
+Run the tests with: python3 -I tools/downloads-site --self-test
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+FORMAT = "mtilt-downloads"
+FORMAT_VERSION = 1
+
+# What each platform is called on the page, in the order the page shows them.
+PLATFORMS = {
+    "mac": "Mac",
+    "linux": "Linux",
+    "windows": "Windows",
+}
+
+# How to tell which platform an artifact is for, from its name.
+ARTIFACT_RE = re.compile(r"^(?P<slug>[a-z0-9-]+?)-(?P<platform>mac-pkg|linux|windows)$")
+
+# One line per kind of file, in plain language, for the page and latest.json.
+KINDS = {
+    "pkg": "Installer package (.pkg): plug-ins and the app, signed and notarized by Apple",
+    "deb": "Debian or Ubuntu package (.deb): sudo apt install ./FILE",
+    "tar": "Any Linux (.tar.gz): unpack, then ./install.sh (no sudo needed)",
+    "exe": "Windows setup (.exe): not signed yet, so Windows warns; More info, then Run anyway",
+}
+
+
+def slug_of(name: str) -> str:
+    """The same slug the installer workflows give a piece (tools/make-linux slug())."""
+    s = re.sub(r"[^a-z0-9]+", "-", name.lower())
+    return s.strip("-")
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read_sums(folder: Path) -> dict[str, str]:
+    """An artifact's own SHA256SUMS.txt, if it has one: name -> hash."""
+    p = folder / "SHA256SUMS.txt"
+    out: dict[str, str] = {}
+    if p.is_file():
+        for line in p.read_text().splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                out[parts[1].lstrip("*")] = parts[0].lower()
+    return out
+
+
+def classify(folder: Path, platform: str, slug: str) -> list[tuple[str, Path, str]]:
+    """(kind, source file, stable path under OUT) for each installer in an artifact.
+
+    A file the artifact has that is none of these (SOURCES.txt, SHA256SUMS.txt)
+    is not an installer and is handled separately or not at all. Anything else
+    unexpected stops the run: an installer that silently didn't get published
+    is worse than a failed publish someone notices.
+    """
+    found: list[tuple[str, Path, str]] = []
+    for f in sorted(folder.iterdir()):
+        if not f.is_file() or f.name in ("SOURCES.txt", "SHA256SUMS.txt"):
+            continue
+        n = f.name
+        if platform == "mac-pkg" and n.endswith(".pkg"):
+            found.append(("pkg", f, f"mac/{slug}.pkg"))
+        elif platform == "linux" and n.endswith("_amd64.deb"):
+            found.append(("deb", f, f"linux/{slug}_amd64.deb"))
+        elif platform == "linux" and n.endswith("-linux-x86_64.tar.gz"):
+            found.append(("tar", f, f"linux/{slug}-linux-x86_64.tar.gz"))
+        elif platform == "windows" and n.endswith("-windows-x64-setup.exe"):
+            found.append(("exe", f, f"windows/{slug}-windows-x64-setup.exe"))
+        else:
+            raise SystemExit(f"downloads-site: {folder.name}/{n} is not an installer this tool knows")
+    kinds = [k for k, _, _ in found]
+    if len(set(kinds)) != len(kinds):
+        raise SystemExit(f"downloads-site: {folder.name} has two installers of one kind: {kinds}")
+    return found
+
+
+def human_size(n: int) -> str:
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "bytes" else f"{n:.1f} {unit}".replace(".0 ", " ")
+        n /= 1024
+    return str(n)
+
+
+def build(inp: Path, out: Path, names: dict[str, str], builds: dict[str, str], base: str,
+          now: datetime | None = None) -> dict:
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"downloads-site: {out} is not empty")
+    out.mkdir(parents=True, exist_ok=True)
+    files: list[dict] = []
+    for folder in sorted(p for p in inp.iterdir() if p.is_dir()):
+        m = ARTIFACT_RE.match(folder.name)
+        if not m:
+            print(f"downloads-site: skipping {folder.name} (not an installer artifact)", file=sys.stderr)
+            continue
+        slug, platform = m["slug"], m["platform"]
+        plat = "mac" if platform == "mac-pkg" else platform
+        sums = read_sums(folder)
+        for kind, src, rel in classify(folder, platform, slug):
+            digest = sha256(src)
+            # The artifact's own checksum, written on the runner that built it, must
+            # agree: a mismatch means the file changed between build and publish.
+            if src.name in sums and sums[src.name] != digest:
+                raise SystemExit(f"downloads-site: {folder.name}/{src.name} does not match its SHA256SUMS.txt")
+            dest = out / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dest)
+            files.append({
+                "piece": names.get(slug) or slug.replace("-", " ").title(),
+                "slug": slug,
+                "platform": plat,
+                "kind": kind,
+                "path": rel,
+                "bytes": dest.stat().st_size,
+                "sha256": digest,
+                "build": builds.get(plat, ""),
+                "from": src.name,
+            })
+        if (folder / "SOURCES.txt").is_file():
+            dest = out / "sources" / f"{slug}-{plat}.txt"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(folder / "SOURCES.txt", dest)
+    if not files:
+        raise SystemExit("downloads-site: no installers found; refusing to publish an empty folder")
+
+    # The whole suite first, then pieces by name; platforms in PLATFORMS order.
+    order = list(PLATFORMS)
+    files.sort(key=lambda f: (f["slug"] != "mtilt-suite", f["piece"].lower(), order.index(f["platform"]), f["kind"]))
+    manifest = {
+        "format": FORMAT,
+        "version": FORMAT_VERSION,
+        "generated": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "base": base,
+        "builds": {k: v for k, v in builds.items() if v},
+        "kinds": KINDS,
+        "files": files,
+    }
+    (out / "latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (out / "SHA256SUMS.txt").write_text("".join(f"{f['sha256']}  {f['path']}\n" for f in files))
+    (out / "downloads.css").write_text(CSS)
+    (out / "index.html").write_text(render(manifest))
+    # The server lists no folders (Options -Indexes), so sources/ gets a page of its own.
+    src = sorted((out / "sources").glob("*.txt")) if (out / "sources").is_dir() else []
+    if src:
+        items = "".join(f'<li><a href="{html.escape(p.name)}">{html.escape(p.name)}</a></li>' for p in src)
+        (out / "sources" / "index.html").write_text(
+            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<title>What went into each installer</title><link rel="stylesheet" href="../downloads.css"></head>'
+            f'<body><main><p><a href="../">← Downloads</a></p><h1>What went into each installer</h1>'
+            f'<p>Each file names the CI runs and commits an installer was made from.</p><ul>{items}</ul></main></body></html>\n')
+    return manifest
+
+
+def render(m: dict) -> str:
+    e = html.escape
+    pieces: dict[str, list[dict]] = {}
+    for f in m["files"]:
+        pieces.setdefault(f["piece"], []).append(f)
+    rows = []
+    for piece, fs in pieces.items():
+        cells = []
+        for plat, label in PLATFORMS.items():
+            here = [f for f in fs if f["platform"] == plat]
+            if not here:
+                cells.append(f'<td class="none">Not built for {label} yet</td>')
+                continue
+            links = "".join(
+                f'<li><a href="{e(f["path"])}" download>{e(f["path"].rsplit("/", 1)[1])}</a>'
+                f' <span class="size">{e(human_size(f["bytes"]))}</span>'
+                f'<code class="sum" title="SHA-256">{e(f["sha256"])}</code></li>'
+                for f in here)
+            cells.append(f'<td><ul>{links}</ul></td>')
+        rows.append(f'<tr><th scope="row">{e(piece)}</th>{"".join(cells)}</tr>')
+    builds = " · ".join(f"{PLATFORMS[k]} {e(v)}" for k, v in m["builds"].items() if k in PLATFORMS)
+    kinds = "".join(f"<li>{e(v)}</li>" for v in m["kinds"].values())
+    head_cells = "".join(f'<th scope="col">{e(v)}</th>' for v in PLATFORMS.values())
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Download the MTILT Suite</title>
+<link rel="stylesheet" href="downloads.css">
+<!-- GENERATED by enkerli-juce tools/downloads-site; do not edit on the server. -->
+</head>
+<body>
+<main>
+<p><a href="../">← MTILT</a></p>
+<h1>Download the MTILT Suite</h1>
+<p>Every piece as plug-ins for music software (AU on a Mac, VST3, CLAP, LV2 on Linux), with a small standalone app beside each. Take <strong>MTILT Suite</strong> for everything at once, or one piece at a time; either can update the other.</p>
+<p>Built by GitHub Actions from the public source on every change. Public Domain (CC0). Nothing here asks for an account, and the pieces work offline.</p>
+<h2>What each file is</h2>
+<ul class="kinds">{kinds}</ul>
+<p>To remove the suite from a Mac, open <em>Uninstall MTILT Suite</em> in Applications › MTILT Suite. On Linux, <code>./install.sh --uninstall</code> or <code>sudo apt remove</code>; on Windows, Settings › Apps.</p>
+<h2>Every piece</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="Every piece, by platform">
+<table>
+<thead><tr><th scope="col">Piece</th>{head_cells}</tr></thead>
+<tbody>
+{chr(10).join(rows)}
+</tbody>
+</table>
+</div>
+<h2>Checking a download</h2>
+<p>Each file's SHA-256 checksum is under its name, and all of them are in <a href="SHA256SUMS.txt">SHA256SUMS.txt</a>. On a Mac or Linux: <code>shasum -a 256 FILE</code>. In Windows PowerShell: <code>Get-FileHash FILE</code>. Which CI runs and commits went into each installer is in <a href="sources/">sources/</a>; the same list for programs is <a href="latest.json">latest.json</a>.</p>
+<p>iPad: the AUv3 versions are not offered here yet (they go through Apple’s TestFlight, which is still being set up).</p>
+<p class="meta">Builds: {builds or "not recorded"}. Page made {e(m["generated"])}.</p>
+</main>
+</body>
+</html>
+"""
+
+
+# Plain and legible in light and dark, large targets, no web fonts, no script.
+CSS = """:root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fbfaf7; --muted: #5d5d63; --line: #d9d6cf; --link: #0b57d0; }
+@media (prefers-color-scheme: dark) { :root { --fg: #f2f1ee; --bg: #17171a; --muted: #b4b3b8; --line: #3a3a40; --link: #8ab4ff; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 1.0625rem/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+a { color: var(--link); }
+a:focus-visible, .scroll:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0.5rem 0 1rem; }
+h2 { font-size: 1.35rem; margin-top: 2.25rem; }
+code { font-size: 0.9em; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; min-width: 48rem; }
+th, td { text-align: left; vertical-align: top; padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--line); }
+td ul { list-style: none; margin: 0; padding: 0; }
+td li { margin: 0 0 0.6rem; }
+td li a { display: inline-block; padding: 0.2rem 0; font-weight: 600; word-break: break-all; }
+.size { color: var(--muted); white-space: nowrap; }
+.sum { display: block; color: var(--muted); font-size: 0.72rem; word-break: break-all; }
+.none { color: var(--muted); }
+.meta { color: var(--muted); font-size: 0.9rem; margin-top: 2rem; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+"""
+
+
+def self_test() -> None:
+    """Builds a folder from made-up artifacts and checks what comes out."""
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        inp = t / "in"
+        def put(art: str, name: str, data: bytes) -> None:
+            (inp / art).mkdir(parents=True, exist_ok=True)
+            (inp / art / name).write_bytes(data)
+        put("mtilt-suite-mac-pkg", "MTILT Suite.pkg", b"suite-mac")
+        put("mtilt-suite-mac-pkg", "SOURCES.txt", b"run 1\n")
+        put("vane-fx-mac-pkg", "Vane FX.pkg", b"vanefx-mac")
+        put("flue-linux", "enkerli-flue_2026.12.19.7_amd64.deb", b"flue-deb")
+        put("flue-linux", "flue-2026.12.19.7-linux-x86_64.tar.gz", b"flue-tar")
+        put("flue-linux", "SHA256SUMS.txt",
+            f"{hashlib.sha256(b'flue-deb').hexdigest()}  enkerli-flue_2026.12.19.7_amd64.deb\n".encode())
+        put("flue-windows", "flue-2026.12.19.7-windows-x64-setup.exe", b"flue-exe")
+        (inp / "github-pages").mkdir()  # not an installer artifact: skipped
+        out = t / "out"
+        m = build(inp, out, {"vane-fx": "Vane FX", "mtilt-suite": "MTILT Suite"},
+                  {"mac": "2026.12.19.5", "linux": "2026.12.19.7"}, "https://mtilt.ca/downloads/",
+                  now=datetime(2026, 12, 20, tzinfo=timezone.utc))
+        paths = [f["path"] for f in m["files"]]
+        assert paths[0] == "mac/mtilt-suite.pkg", paths            # the whole suite first
+        assert "linux/flue_amd64.deb" in paths                      # version gone from the name
+        assert "linux/flue-linux-x86_64.tar.gz" in paths
+        assert "windows/flue-windows-x64-setup.exe" in paths
+        assert (out / "mac/vane-fx.pkg").read_bytes() == b"vanefx-mac"
+        assert (out / "sources/mtilt-suite-mac.txt").is_file()
+        assert "mtilt-suite-mac.txt" in (out / "sources/index.html").read_text()
+        vfx = next(f for f in m["files"] if f["slug"] == "vane-fx")
+        assert vfx["piece"] == "Vane FX" and vfx["build"] == "2026.12.19.5"
+        flue = next(f for f in m["files"] if f["slug"] == "flue")
+        assert flue["piece"] == "Flue"                               # title-cased without a name
+        sums = (out / "SHA256SUMS.txt").read_text()
+        assert f"{hashlib.sha256(b'flue-exe').hexdigest()}  windows/flue-windows-x64-setup.exe" in sums
+        page = (out / "index.html").read_text()
+        assert "<script" not in page                                 # no script on the page
+        assert re.search(r"<[^>]+\son[a-z]+=", page) is None              # and no inline handlers
+        assert "Not built for Windows yet" in page                   # Vane FX has no Windows build
+        assert json.loads((out / "latest.json").read_text())["format"] == FORMAT
+
+        # A file that changed between build and publish is refused.
+        put("flue-linux", "SHA256SUMS.txt", b"0000  enkerli-flue_2026.12.19.7_amd64.deb\n")
+        try:
+            build(inp, t / "out2", {}, {}, "")
+        except SystemExit as err:
+            assert "does not match" in str(err), err
+        else:
+            raise AssertionError("a checksum mismatch was published")
+
+        # An unknown file in an artifact stops the run rather than being left out.
+        bad = t / "bad"
+        (bad / "flue-windows").mkdir(parents=True)
+        (bad / "flue-windows" / "flue.msi").write_bytes(b"x")
+        try:
+            build(bad, t / "out3", {}, {}, "")
+        except SystemExit as err:
+            assert "not an installer" in str(err), err
+        else:
+            raise AssertionError("an unknown file was skipped silently")
+
+        # Nothing to publish is an error, not an empty site.
+        (t / "empty").mkdir()
+        try:
+            build(t / "empty", t / "out4", {}, {}, "")
+        except SystemExit as err:
+            assert "no installers" in str(err), err
+        else:
+            raise AssertionError("an empty folder was published")
+    print("downloads-site: self-test passed")
+
+
+def main() -> None:
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        return
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("inp", type=Path)
+    ap.add_argument("out", type=Path)
+    ap.add_argument("--names", type=Path, help="JSON object: slug -> piece name")
+    ap.add_argument("--build", action="append", default=[], metavar="PLATFORM=VERSION")
+    ap.add_argument("--base", default="https://mtilt.ca/downloads/")
+    a = ap.parse_args()
+    names = json.loads(a.names.read_text()) if a.names else {}
+    builds = {}
+    for b in a.build:
+        k, _, v = b.partition("=")
+        if k not in PLATFORMS:
+            ap.error(f"--build {b}: platform is one of {', '.join(PLATFORMS)}")
+        builds[k] = v
+    m = build(a.inp, a.out, names, builds, a.base)
+    total = sum(f["bytes"] for f in m["files"])
+    print(f"downloads-site: {len(m['files'])} installers, {human_size(total)}, in {a.out}")
+
+
+if __name__ == "__main__":
+    main()

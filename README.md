@@ -48,6 +48,16 @@ whole MTILT Suite and one per piece (Flue, Consort, Vane FX…):
 | Linux | Installers (Linux, Windows), [`installers-linux-windows.yml`](.github/workflows/installers-linux-windows.yml) | A `.deb` and a `.tar.gz` with `install.sh` (for your account by default, `--system` for everyone, `--uninstall`). Artifacts `<piece>-linux`. |
 | Windows | the same workflow | An unsigned `setup.exe` (Windows warns until it is signed). Artifacts `<piece>-windows`. |
 
+Artifacts need a GitHub sign-in and expire after 30 days, so
+[`publish-downloads.yml`](.github/workflows/publish-downloads.yml) puts the
+newest full set on the suite's own host, <https://mtilt.ca/downloads/>, under
+names without a version (`mac/mtilt-suite.pkg`, `linux/flue_amd64.deb`…), with
+an index page, checksums and `latest.json`, which the landing page reads.
+[`tools/downloads-site`](tools/downloads-site) lays the folder out
+(`python3 -I tools/downloads-site --self-test`). The upload waits on FTP
+secrets; mtilt-suite's [docs/HOSTING.md](https://github.com/Enkerli/mtilt-suite/blob/main/docs/HOSTING.md)
+has the plan and the steps.
+
 Both workflows run when their tools change on main, or by hand:
 `gh workflow run suite-pkg.yml -R Enkerli/enkerli-juce`. The tools behind
 them ([`ci-builds`](tools/ci-builds), [`make-pkg`](tools/make-pkg),
