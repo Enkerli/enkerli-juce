@@ -1,0 +1,138 @@
+# Puts the newest installers where anyone can download them without a GitHub
+# account: https://mtilt.ca/downloads/ (Koumbit shared hosting, AlternC).
+#
+# Why not GitHub: Actions artifacts need a sign-in and expire after 30 days,
+# and a Release needs a tag, which is Alex's call each time. The suite's own
+# host has neither limit, and file names there never change, so a link to
+# downloads/mac/mtilt-suite.pkg always gets the newest build.
+#
+# It runs after either installer workflow finishes on main, and from the
+# Actions tab. Each run takes the newest successful run of BOTH workflows, so
+# the folder always holds a full set, then:
+#   1. tools/downloads-site lays the files out under stable names, with an
+#      index page, latest.json (which the landing page reads) and checksums;
+#   2. lftp mirrors that folder to the host over FTP with TLS. Koumbit's
+#      shared hosting has no SSH, so no rsync or SFTP; FTP it is, and the
+#      connection is refused rather than sent in the clear if TLS isn't
+#      offered (ftp:ssl-force).
+#
+# Until these exist, step 2 is skipped and the run says so (mtilt-suite
+# docs/HOSTING.md has the steps, all in Koumbit's panel and this repo's
+# Settings > Secrets and variables > Actions):
+#   secret   MTILT_FTP_HOST      the FTP server's name, as Koumbit gives it
+#   secret   MTILT_FTP_USER      an FTP account made only for deploys
+#   secret   MTILT_FTP_PASSWORD  its password
+#   variable MTILT_FTP_DIR       the folder mtilt.ca is served from, as that
+#                                FTP account sees it (default /)
+#   variable MTILT_SITE_URL      default https://mtilt.ca
+# mtilt-suite's deploy-pages.yml uses the same three secrets for the site
+# itself and leaves downloads/ alone; this workflow touches nothing else.
+name: Publish downloads (mtilt.ca)
+
+on:
+  workflow_run:
+    workflows: ["Installers (Mac)", "Installers (Linux, Windows)"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# One publish at a time, and never cut one off halfway through an upload.
+concurrency:
+  group: mtilt-downloads
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HAS_FTP: ${{ secrets.MTILT_FTP_PASSWORD != '' && secrets.MTILT_FTP_HOST != '' && secrets.MTILT_FTP_USER != '' }}
+      SITE_URL: ${{ vars.MTILT_SITE_URL || 'https://mtilt.ca' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+
+      - name: Check the layout tool
+        run: python3 -I tools/downloads-site --self-test
+
+      # The build number make-pkg/make-linux/make-windows stamp is the run's
+      # UTC date and run number; it is read back from the run here. A run that
+      # starts just before midnight UTC and builds after it would be a day off
+      # on the page (not in the installers), which is the price of not
+      # unpacking a .pkg to ask it.
+      - name: Download the newest installers
+        run: |
+          set -euo pipefail
+          mkdir -p in
+          builds=()
+          for wf in suite-pkg.yml:mac installers-linux-windows.yml:linux,windows; do
+            file="${wf%%:*}"; plats="${wf#*:}"
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?branch=main&status=success&per_page=1" \
+                   --jq '.workflow_runs[0] | "\(.id) \(.run_number) \(.created_at[0:10] | gsub("-"; "."))"')"
+            [ -n "$run" ] || { echo "::error::no successful run of $file on main"; exit 1; }
+            read -r id num day <<<"$run"
+            echo "$file: run $id (#$num)"
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -D in
+            for p in ${plats//,/ }; do builds+=(--build "$p=$day.$num"); done
+          done
+          printf '%s\n' "${builds[@]}" > builds.txt
+          du -sh in/* | sort -k2
+
+      - name: Lay out the downloads folder
+        run: |
+          set -euo pipefail
+          # The pieces' names as people read them, keyed by the slug the
+          # installer workflows gave their artifacts.
+          { echo '"MTILT Suite"'; for p in mac linux windows; do tools/ci-builds --list --platform "$p" | jq '.[]'; done; } \
+            | jq -s 'unique | map({key: (ascii_downcase | gsub("[^a-z0-9]+"; "-") | sub("^-"; "") | sub("-$"; "")), value: .}) | from_entries' > names.json
+          mapfile -t builds < builds.txt
+          python3 -I tools/downloads-site in site/downloads --names names.json --base "$SITE_URL/downloads/" "${builds[@]}"
+          cat site/downloads/SHA256SUMS.txt
+
+      - name: Say what is missing
+        if: env.HAS_FTP != 'true'
+        run: |
+          echo "::notice title=Not published::MTILT_FTP_HOST, MTILT_FTP_USER and MTILT_FTP_PASSWORD are not all set, so the folder was laid out and checked but not uploaded. mtilt-suite docs/HOSTING.md has the steps."
+
+      # Installers first, the files that point at them last, so latest.json
+      # never names a file that isn't there yet. --delete then takes away what
+      # a piece no longer ships. Only downloads/ is ever touched.
+      - name: Upload to mtilt.ca
+        if: env.HAS_FTP == 'true'
+        env:
+          FTP_HOST: ${{ secrets.MTILT_FTP_HOST }}
+          FTP_USER: ${{ secrets.MTILT_FTP_USER }}
+          LFTP_PASSWORD: ${{ secrets.MTILT_FTP_PASSWORD }}
+          FTP_DIR: ${{ vars.MTILT_FTP_DIR || '/' }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+          dest="${FTP_DIR%/}/downloads"
+          lftp --env-password -u "$FTP_USER" "ftp://$FTP_HOST" <<EOF
+          set cmd:fail-exit true
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set ssl:verify-certificate true
+          set net:max-retries 3
+          set net:timeout 60
+          mkdir -p -f "$dest"
+          mirror --reverse --verbose --parallel=2 --exclude-glob index.html --exclude-glob latest.json --exclude-glob SHA256SUMS.txt site/downloads "$dest"
+          mirror --reverse --delete --verbose site/downloads "$dest"
+          bye
+          EOF
+
+      - name: Check what the site now serves
+        if: env.HAS_FTP == 'true'
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 "$SITE_URL/downloads/latest.json" -o served.json
+          cmp served.json site/downloads/latest.json && echo "latest.json on $SITE_URL matches this run"
+          first="$(jq -r '.files[0].path' served.json)"
+          want="$(jq -r '.files[0].sha256' served.json)"
+          got="$(curl -fsSL --retry 3 "$SITE_URL/downloads/$first" | sha256sum | cut -d' ' -f1)"
+          [ "$got" = "$want" ] || { echo "::error::$first on the site does not match its checksum"; exit 1; }
+          echo "$first downloads and matches its checksum"
