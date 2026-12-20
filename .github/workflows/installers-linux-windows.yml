@@ -20,6 +20,8 @@ on:
     branches: [main]
     paths:
       - tools/make-linux
+      - tools/linux-uninstall
+      - tools/tests/linux-uninstall.sh
       - tools/make-windows
       - tools/ci-builds
       - .github/workflows/installers-linux-windows.yml
@@ -42,6 +44,8 @@ jobs:
           echo "linux=$(tools/ci-builds --list --platform linux | jq -c '["MTILT Suite"] + .')" >> "$GITHUB_OUTPUT"
           echo "windows=$(tools/ci-builds --list --platform windows | jq -c '["MTILT Suite"] + .')" >> "$GITHUB_OUTPUT"
           echo "version=$(date -u +%Y.%m.%d).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+      - name: Uninstaller tests (fake plug-ins)
+        run: tools/tests/linux-uninstall.sh
 
   linux:
     name: Linux ${{ matrix.piece }}
@@ -104,8 +108,17 @@ jobs:
           ls -A "$h"
           [ ! -e "$h/.clap" ] && [ ! -e "$h/.lv2" ] || { echo "::error::--formats vst3,app put CLAP or LV2 in"; exit 1; }
           [ -n "$(ls -A "$h/.vst3")" ] || { echo "::error::no VST3 put in"; exit 1; }
-          HOME="$h" "$sh" --uninstall --yes </dev/null
+          if [ "$PIECE" = Flue ]; then
+            # uninstall.sh sees both copies, mine and apt's, and keeps the newest.
+            HOME="$h" "$(dirname "$sh")/uninstall.sh" --list | tee "$RUNNER_TEMP/u.txt"
+            grep -q "Flue  *for you" "$RUNNER_TEMP/u.txt" || { echo "::error::uninstall.sh doesn't see my Flue"; exit 1; }
+            grep -q "Flue  *with apt" "$RUNNER_TEMP/u.txt" || { echo "::error::uninstall.sh doesn't see apt's Flue"; exit 1; }
+            grep -q "more than once" "$RUNNER_TEMP/u.txt" || { echo "::error::the duplicate isn't flagged"; exit 1; }
+            HOME="$h" "$(dirname "$sh")/uninstall.sh" --duplicates --dry-run
+          fi
+          HOME="$h" "$sh" --uninstall --yes </dev/null | tee "$RUNNER_TEMP/un.txt"
           [ -z "$(ls -A "$h/.vst3")" ] || { echo "::error::--uninstall left VST3 behind"; exit 1; }
+          grep -q "Also installed with apt" "$RUNNER_TEMP/un.txt" || { echo "::error::--uninstall didn't mention apt's copy"; exit 1; }
       # A musicker can check what they downloaded against these (security audit
       # 2026-12-13, finding 11): `sha256sum -c SHA256SUMS.txt` beside the files.
       - name: Checksums

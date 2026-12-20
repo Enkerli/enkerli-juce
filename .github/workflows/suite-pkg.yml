@@ -165,7 +165,7 @@ jobs:
           installer -pkg "dist/$PIECE.pkg" -target CurrentUserHomeDirectory
           ls "$HOME/Library/Audio/Plug-Ins/"*/Flue.* > /dev/null
           test -x "$HOME/Applications/MTILT Suite/Uninstall MTILT Suite.app/Contents/Resources/mac-uninstall"
-          pkgutil --volume "$HOME" --pkgs | grep -q "^com.enkerli.suite.flue\." || { echo "no receipts for me only"; exit 1; }
+          grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --volume "$HOME" --pkgs)" || { echo "no receipts for me only"; exit 1; }
           "$u" --list | tee "$RUNNER_TEMP/both.txt"
           grep -q "Flue  *for you only" "$RUNNER_TEMP/both.txt" || { echo "the uninstaller doesn't see Flue for me only"; exit 1; }
           grep -q "Installed twice" "$RUNNER_TEMP/both.txt" || { echo "the duplicate isn't flagged"; exit 1; }
@@ -175,7 +175,7 @@ jobs:
           sudo env HOME="$HOME" MTILT_TRASH="$RUNNER_TEMP/trash-root" "$u" --duplicates --keep home --yes
           ! ls /Library/Audio/Plug-Ins/*/Flue.* 2>/dev/null || { echo "everyone's Flue is still installed"; exit 1; }
           ls "$HOME/Library/Audio/Plug-Ins/"*/Flue.* > /dev/null || { echo "my Flue went too"; exit 1; }
-          ! pkgutil --pkgs | grep -q "^com.enkerli.suite.flue\." || { echo "everyone's Flue receipts are still there"; exit 1; }
+          ! grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --pkgs)" || { echo "everyone's Flue receipts are still there"; exit 1; }
           "$u" --list | tee "$RUNNER_TEMP/one.txt"
           ! grep -q "Installed twice" "$RUNNER_TEMP/one.txt" || { echo "still installed twice"; exit 1; }
 
@@ -183,8 +183,8 @@ jobs:
           env MTILT_TRASH="$RUNNER_TEMP/trash-mine" "$u" --yes flue
           "$u" --list | tee "$RUNNER_TEMP/after.txt"
           ! grep -q "Flue" "$RUNNER_TEMP/after.txt" || { echo "Flue is still installed"; exit 1; }
-          ! pkgutil --pkgs | grep -q "^com.enkerli.suite.flue\." || { echo "Flue's receipts are still there"; exit 1; }
-          ! pkgutil --volume "$HOME" --pkgs | grep -q "^com.enkerli.suite.flue\." || { echo "my Flue receipts are still there"; exit 1; }
+          ! grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --pkgs)" || { echo "Flue's receipts are still there"; exit 1; }
+          ! grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --volume "$HOME" --pkgs)" || { echo "my Flue receipts are still there"; exit 1; }
           ls "$RUNNER_TEMP/trash-root" "$RUNNER_TEMP/trash-mine"
 
       - name: Upload the package
