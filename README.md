@@ -48,6 +48,16 @@ whole MTILT Suite and one per piece (Flue, Consort, Vane FX…):
 | Linux | Installers (Linux, Windows), [`installers-linux-windows.yml`](.github/workflows/installers-linux-windows.yml) | A `.deb` (everything, through apt) and a `.tar.gz` whose `install.sh` asks which formats (LV2, VST3, CLAP, app) and pieces, for your account or with `--system` for everyone. The tarball also runs in place, without installing. Artifacts `<piece>-linux`. |
 | Windows | the same workflow | An unsigned `setup.exe` (Windows warns until it is signed) that installs for everyone or for you only (no administrator rights), with ready-made format choices (everything; VST3 and apps, no CLAP; VST3 only; plug-ins only; apps only) or piece by piece; and a portable `.zip`. Artifacts `<piece>-windows`. |
 
+Artifacts need a GitHub sign-in and expire after 30 days, so
+[`publish-downloads.yml`](.github/workflows/publish-downloads.yml) puts the
+newest full set on the suite's own host, <https://mtilt.ca/downloads/>, under
+names without a version (`mac/mtilt-suite.pkg`, `linux/flue_amd64.deb`…), with
+an index page, checksums and `latest.json`, which the landing page reads.
+[`tools/downloads-site`](tools/downloads-site) lays the folder out
+(`python3 -I tools/downloads-site --self-test`). The upload waits on FTP
+secrets; mtilt-suite's [docs/HOSTING.md](https://github.com/Enkerli/mtilt-suite/blob/main/docs/HOSTING.md)
+has the plan and the steps.
+
 Both workflows run when their tools change on main, or by hand:
 `gh workflow run suite-pkg.yml -R Enkerli/enkerli-juce`. The tools behind
 them ([`ci-builds`](tools/ci-builds), [`make-pkg`](tools/make-pkg),
@@ -81,6 +91,17 @@ It downloads into a temporary folder and removes it afterwards, so Installer
 never asks for access to Downloads. Packages are notarized, so nothing needs
 its quarantine flag cleared. For plug-ins you built yourself, use
 [`mac-install`](tools/mac-install) instead.
+
+Every package also carries **MTILT library and uninstaller**, ticked and
+first in Customize. It makes the suite library's folders in your home folder
+(nothing already there is changed) and puts **Uninstall MTILT Suite** in
+`/Applications/MTILT Suite`. Open that to see what is installed and move the
+pieces you name to the Trash, every format of each. Finder asks for your
+password for what the package put in `/Library`. Your library (takes, styles,
+choices) stays unless you also type `library`, and its iCloud copy always
+stays. The same script is [`tools/mac-uninstall`](tools/mac-uninstall)
+(`--list`, `--all`, `--library`, `--dry-run`); it also removes what
+`mac-install` put in your own `~/Library`.
 
 ### Installing on Linux: `linux-install`
 

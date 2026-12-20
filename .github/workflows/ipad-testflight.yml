@@ -1,0 +1,205 @@
+# Builds suite pieces for the iPad in the cloud and, once the secrets below
+# exist, sends each one to TestFlight, so the iPad apps arrive through the
+# TestFlight app instead of a 34-minute `suite-build all --pull --ipad` with
+# the iPad cabled to the Mac (Alex, 2026-12-14).
+#
+# Why GitHub's runners and not Xcode Cloud: Xcode Cloud picks its project from
+# the repository when the workflow is set up, and these pieces have no Xcode
+# project in their repositories — CMake writes one at build time (and the DPF
+# pieces build through their own apple/build.sh). Every report found of a
+# generated project under Xcode Cloud (Tuist, XcodeGen) is of that discovery
+# step failing. GitHub's standard macOS runners are free for public
+# repositories, every piece here is public, and the unsigned iOS compile has
+# been running on them for months in build-plugin.yml.
+#
+# Without secrets it still runs: it ARCHIVES each piece unsigned and reports
+# what the archive holds (bundle ids, versions, whether Xcode made an
+# application archive at all). That is the part that can be proven before any
+# account is set up. With the secrets, it signs (cloud-managed, through the
+# API key) and uploads.
+#
+# Secrets (Settings > Secrets and variables > Actions, in THIS repo only — the
+# pieces are checked out from here, so the fourteen repos need nothing):
+#   ASC_KEY_P8      an App Store Connect Team API key (.p8 text). ADMIN role:
+#                   creating cloud-managed distribution certificates through a
+#                   key is refused below Admin (Apple forum threads 698117,
+#                   810658). The existing NOTARY_KEY_P8 is Developer role and
+#                   is not enough.
+#   ASC_KEY_ID      its key ID
+#   ASC_ISSUER_ID   the issuer ID shown above the keys list
+# Variable (optional): IOS_TEAM_ID, default the one EnkerliPlugin.cmake uses.
+#
+# Each piece also needs an app record in App Store Connect for its bundle id
+# before the first upload; the first upload of a piece without one fails at
+# the upload step and says so. Not yet run with secrets: nothing past the
+# unsigned archive has been observed.
+name: iPad (TestFlight)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pieces:
+        description: Comma-separated pieces (names from the table below), or "all"
+        type: string
+        default: PitchFold
+  push:
+    # The proof-of-concept runs from a working branch; on main it waits for a
+    # dispatch, since an upload per merge would be noise before it is trusted.
+    branches: ['claude/**']
+    paths: [.github/workflows/ipad-testflight.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      pieces: ${{ steps.list.outputs.pieces }}
+    steps:
+      - id: list
+        env:
+          WANT: ${{ inputs.pieces || 'PitchFold' }}
+        # piece | repo | CMake target base | extra cmake args
+        # Only JUCE pieces built by CMake are here. The DPF pieces (Consort,
+        # GloriArp, Take Player, Twirl) build through their own apple/build.sh and would
+        # need its own step; Vane's private models are not in CI at all.
+        run: |
+          set -euo pipefail
+          table='[
+            {"piece":"PitchFold","repo":"Enkerli/PitchFold","target":"PitchFold"}
+          ]'
+          if [ "$WANT" = all ]; then
+            echo "pieces=$(jq -c . <<<"$table")" >> "$GITHUB_OUTPUT"
+          else
+            echo "pieces=$(jq -c --arg w "$WANT" '($w|split(",")) as $w | map(select(.piece as $p | $w|index($p)))' <<<"$table")" >> "$GITHUB_OUTPUT"
+          fi
+
+  ipad:
+    name: ${{ matrix.piece }}
+    needs: plan
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.pieces) }}
+    env:
+      HAS_ASC: ${{ secrets.ASC_KEY_P8 != '' }}
+      TEAM: ${{ vars.IOS_TEAM_ID || 'P8W7XXJN6C' }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Checkout piece
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+        with:
+          repository: ${{ matrix.repo }}
+          submodules: recursive
+          path: plugin
+
+      # Same sibling layout as build-plugin.yml: the WebUI source is read from
+      # ../music-suite at CMake time.
+      - name: Checkout mtilt-suite (WebUI source)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+        with:
+          repository: Enkerli/mtilt-suite
+          path: music-suite
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4
+        with:
+          node-version: 20
+
+      - name: WebUI deps
+        working-directory: music-suite
+        run: npm ci && npm install -g esbuild
+
+      - name: API key
+        if: env.HAS_ASC == 'true'
+        env:
+          KEY: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/asc.p8"
+          echo "ASC_KEY=$RUNNER_TEMP/asc.p8" >> "$GITHUB_ENV"
+
+      # CMAKE_XCODE_GENERATE_SCHEME: `xcodebuild archive` wants a scheme, and
+      # suite-build's `-target` build has never needed one.
+      - name: Configure (iOS, Xcode project)
+        working-directory: plugin
+        run: >-
+          cmake -B build-ios -G Xcode
+          -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
+          -DCMAKE_XCODE_GENERATE_SCHEME=ON
+          -DENKERLI_IOS_TEAM_ID=$TEAM -DVANE_IOS_TEAM_ID=$TEAM
+          -DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM=$TEAM
+          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE=Automatic
+
+      - name: Archive
+        working-directory: plugin
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          proj="$(ls -d build-ios/*.xcodeproj | head -1)"
+          args=(-project "$proj" -scheme "${TARGET}_Standalone" -configuration Release
+                -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/piece.xcarchive")
+          if [ "$HAS_ASC" = true ]; then
+            args+=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY"
+                   -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          else
+            echo "::notice::no ASC_KEY_P8 secret: archiving unsigned, nothing will be uploaded"
+            args+=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="")
+          fi
+          xcodebuild archive "${args[@]}" | tail -n 40
+
+      # TestFlight refuses a build number it has seen for the same version, and
+      # JUCE writes CFBundleVersion as the plug-in's VERSION. The run number
+      # only climbs, so it is the build number; app and AUv3 must agree.
+      # The export below re-signs everything, so editing the archive is safe.
+      # ITSAppUsesNonExemptEncryption=NO answers the export-compliance question
+      # once instead of in App Store Connect on every build (HTTPS only).
+      - name: Build number, and what the archive holds
+        run: |
+          set -euo pipefail
+          a="$RUNNER_TEMP/piece.xcarchive"
+          pb=/usr/libexec/PlistBuddy
+          echo "archive:"; find "$a/Products" -maxdepth 4 \( -name '*.app' -o -name '*.appex' \) | sed 's/^/  /'
+          if ! $pb -c 'Print :ApplicationProperties:ApplicationPath' "$a/Info.plist" 2>/dev/null; then
+            echo "::error::not an application archive (an embedded target probably has SKIP_INSTALL=NO); TestFlight cannot take it"
+            exit 1
+          fi
+          for p in $(find "$a/Products" -maxdepth 6 \( -name '*.app' -o -name '*.appex' \)); do
+            plist="$p/Info.plist"
+            printf '  %s  id=%s  version=%s  build=%s\n' "$(basename "$p")" \
+              "$($pb -c 'Print :CFBundleIdentifier' "$plist")" \
+              "$($pb -c 'Print :CFBundleShortVersionString' "$plist")" \
+              "$($pb -c 'Print :CFBundleVersion' "$plist")"
+            $pb -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" "$plist"
+            case "$p" in *.app) $pb -c 'Add :ITSAppUsesNonExemptEncryption bool false' "$plist" 2>/dev/null || true ;; esac
+          done
+
+      - name: Export and upload to TestFlight
+        if: env.HAS_ASC == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/export.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>testFlightInternalTestingOnly</key><true/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/piece.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Forget the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/asc.p8"
