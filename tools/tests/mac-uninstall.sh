@@ -86,6 +86,52 @@ check "all: library stays" '[ -d "$T/home/Library/Application Support/MTILT/Libr
 run --yes --everything > /dev/null
 check "everything: library and uninstaller go" '[ ! -e "$T/home/Library/Application Support/MTILT/Library" ] && [ ! -e "$T/root/Applications/MTILT Suite" ]'
 
+# Gathering: Vane split (plug-ins mine, app everyone's, an older VST3 everyone's too).
+setup
+bundle "$T/home/Library/Audio/Plug-Ins/Components/Vane.component" com.enkerli.vane 0.1.1 202612190000
+bundle "$T/home/Library/Audio/Plug-Ins/VST3/Vane.vst3" com.enkerli.vane 0.1.1 202612190000
+bundle "$T/root/Library/Audio/Plug-Ins/VST3/Vane.vst3" com.enkerli.vane 0.1.1 202612010000
+bundle "$T/root/Applications/Vane.app" com.enkerli.vane.app 0.1.1 202612190000
+out="$(run --list)"
+check "list: split pieces named" 'grep -q "In both places" <<< "$out" && grep -qx "  Vane" <<< "$out"'
+plan="$(run --gather home --tsv)"
+check "gather plan: app copied home" 'grep -q "^copy	Vane	app	$T/root/Applications/Vane.app	$T/home/Applications/Vane.app$" <<< "$plan"'
+check "gather plan: everyone's older VST3 to the Trash" 'grep -q "^trash	Vane	VST3	$T/root/Library/Audio/Plug-Ins/VST3/Vane.vst3$" <<< "$plan"'
+run --gather home --dry-run > /dev/null
+check "gather dry run: nothing moved" '[ -d "$T/root/Applications/Vane.app" ] && [ ! -e "$T/home/Applications/Vane.app" ]'
+run --gather home --yes vane > /dev/null
+check "gather home: Vane all mine" '[ -d "$T/home/Applications/Vane.app" ] && [ ! -e "$T/root/Applications/Vane.app" ] && [ ! -e "$T/root/Library/Audio/Plug-Ins/VST3/Vane.vst3" ] && [ -d "$T/home/Library/Audio/Plug-Ins/VST3/Vane.vst3" ]'
+check "gather home: copy keeps the date" '[ "$(HOME="$T/home" MTILT_ROOT="$T/root" "$U" --tsv | awk -F"\t" "\$1==\"Vane\" && \$2==\"app\" {print \$7}")" = 2026-12-19 ]'
+check "gather by name: Flue left alone" '[ -d "$T/root/Applications/Flue.app" ]'
+run --gather system --yes > /dev/null
+check "gather system: everything everyone's" '[ -z "$(ls -A "$T/home/Library/Audio/Plug-Ins/VST3" | grep -v Other)" ] && [ -d "$T/root/Library/Audio/Plug-Ins/VST3/Consort.vst3" ] && [ -d "$T/root/Applications/Vane.app" ] && [ -d "$T/root/Library/Audio/Plug-Ins/Components/Vane.component" ]'
+check "gather system: the newer copy won (Flue AU from home, built later)" '[ "$(HOME="$T/home" MTILT_ROOT="$T/root" "$U" --tsv | awk -F"\t" "\$1==\"Flue\" && \$2==\"AU\" {print \$7}")" = 2026-12-19 ]'
+check "gather: nothing left to do" 'run --gather system --yes | grep -q "Nothing to gather"'
+
+# Strays: a test build, an old name, a retired name; Frankensax is a piece.
+setup
+bundle "$T/home/Library/Audio/Plug-Ins/Components/Vane Test NoMidiOut.component" com.enkerli.vanetest 0.1.0 202612010000
+bundle "$T/home/Library/Audio/Plug-Ins/VST3/ProgGeny.vst3" com.enkerli.proggeny 0.1.0 202612010000
+bundle "$T/root/Library/Audio/Plug-Ins/VST3/Consort Next.vst3" com.enkerli.consortnext 0.1.0 202612010000
+bundle "$T/home/Library/Audio/Plug-Ins/VST3/Frankensax.vst3" com.enkerli.frankensax 0.1.1 202612010000
+out="$(run --list)"
+check "list: strays named with what they are" 'grep -q "Vane Test NoMidiOut  *a test build" <<< "$out" && grep -q "ProgGeny  *not one of" <<< "$out" && grep -q "Consort Next  *a name the suite no longer ships" <<< "$out"'
+check "list: Frankensax is a piece" '! grep -q "Frankensax  *not" <<< "$out"'
+printf 'tests\n' | run --strays > /dev/null
+check "strays, tests only: the test build goes, the rest stays" '[ ! -e "$T/home/Library/Audio/Plug-Ins/Components/Vane Test NoMidiOut.component" ] && [ -d "$T/home/Library/Audio/Plug-Ins/VST3/ProgGeny.vst3" ]'
+printf 'proggeny\n' | run --strays > /dev/null
+check "strays by name" '[ ! -e "$T/home/Library/Audio/Plug-Ins/VST3/ProgGeny.vst3" ] && [ -d "$T/root/Library/Audio/Plug-Ins/VST3/Consort Next.vst3" ]'
+run --strays --yes > /dev/null
+check "strays --yes: all of them, pieces untouched" '[ ! -e "$T/root/Library/Audio/Plug-Ins/VST3/Consort Next.vst3" ] && [ -d "$T/home/Library/Audio/Plug-Ins/VST3/Frankensax.vst3" ] && [ -d "$T/home/Library/Audio/Plug-Ins/VST3/Consort.vst3" ]'
+check "nothing says Logic" '! grep -q Logic "$U"'
+
+# The known pieces cover everything CI builds for the Mac.
+if [ -x "$HERE/../ci-builds" ] && command -v jq >/dev/null; then
+  missing=""
+  while IFS= read -r p; do grep -q "\"$p\"" "$U" || missing="$missing $p"; done < <("$HERE/../ci-builds" --list --platform mac | jq -r '.[]')
+  check "KNOWN lists every piece in ci-builds${missing:+ (missing:$missing)}" '[ -z "$missing" ]'
+fi
+
 check "bad --where refused" '! run --where nowhere --list 2>/dev/null'
 check "--keep needs --duplicates" '! run --keep home --all 2>/dev/null'
 
