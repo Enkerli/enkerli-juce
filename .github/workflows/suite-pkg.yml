@@ -138,7 +138,8 @@ jobs:
       # One package is installed on the runner and taken off again, end to end: the
       # library component, the uninstaller app it puts in the MTILT Suite folder,
       # both places (for everyone with sudo, for me only without), the duplicate
-      # that makes, and mac-uninstall cleaning it up and removing the rest.
+      # that makes, and mac-uninstall cleaning it up, gathering it in one place
+      # and removing the rest.
       # MTILT_TRASH stands in for Finder, which a runner can't drive.
       - name: Install and uninstall (Flue)
         if: steps.fetch.outputs.ok == 'true' && matrix.piece == 'Flue'
@@ -179,13 +180,22 @@ jobs:
           "$u" --list | tee "$RUNNER_TEMP/one.txt"
           ! grep -q "Installed twice" "$RUNNER_TEMP/one.txt" || { echo "still installed twice"; exit 1; }
 
-          # Then the rest, by name: what is left is mine, so no sudo, and my receipts go too.
-          env MTILT_TRASH="$RUNNER_TEMP/trash-mine" "$u" --yes flue
+          # Gather Flue for everyone: my copies are copied into /Library and /Applications
+          # (keeping their signature), then go, with my receipts.
+          sudo env HOME="$HOME" MTILT_TRASH="$RUNNER_TEMP/trash-gather" "$u" --gather system --yes
+          ls /Library/Audio/Plug-Ins/*/Flue.* /Applications/Flue.app > /dev/null || { echo "Flue wasn't gathered for everyone"; exit 1; }
+          ! ls "$HOME/Library/Audio/Plug-Ins/"*/Flue.* 2>/dev/null || { echo "my Flue is still there after gathering"; exit 1; }
+          ! grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --volume "$HOME" --pkgs)" || { echo "my Flue receipts are still there"; exit 1; }
+          if [ "$HAS_SIGNING" = true ]; then codesign --verify --deep --strict /Applications/Flue.app; fi
+          "$u" --gather system --yes | grep -q "Nothing to gather"
+
+          # Then the rest, by name.
+          sudo env HOME="$HOME" MTILT_TRASH="$RUNNER_TEMP/trash-mine" "$u" --yes flue
           "$u" --list | tee "$RUNNER_TEMP/after.txt"
           ! grep -q "Flue" "$RUNNER_TEMP/after.txt" || { echo "Flue is still installed"; exit 1; }
           ! grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --pkgs)" || { echo "Flue's receipts are still there"; exit 1; }
           ! grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --volume "$HOME" --pkgs)" || { echo "my Flue receipts are still there"; exit 1; }
-          ls "$RUNNER_TEMP/trash-root" "$RUNNER_TEMP/trash-mine"
+          ls "$RUNNER_TEMP/trash-root" "$RUNNER_TEMP/trash-gather" "$RUNNER_TEMP/trash-mine"
 
       - name: Upload the package
         if: steps.fetch.outputs.ok == 'true'
