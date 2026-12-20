@@ -10,6 +10,10 @@
 #   ci-builds --list [--platform P]                       the pieces as a JSON array
 #                                                         (for a CI matrix)
 #
+# CI_BUILDS_BRANCHES="Enkerli/twirl-dpf=windows-build ..." takes those repos'
+# builds from another branch than BRANCH, to try a piece's branch in an
+# installer before it reaches main (the installer workflows' dispatch input).
+#
 # A name after DIR can be a piece ("Vane FX"), a repo ("Vane") or an
 # artifact name; asking for one piece downloads the whole artifact it comes
 # in (Vane's holds Vane, Vane FX and Cushion), and the installer tools pick
@@ -37,7 +41,7 @@ RND Companion      | Enkerli/rnd-companion             | rnd-companion-macOS-bun
 Serpe              | Enkerli/rhythm_pattern_explorer   | rhythm_pattern_explorer-macOS-bundles,rhythm_pattern_explorer-macOS | rhythm_pattern_explorer-Linux | rhythm_pattern_explorer-Windows
 Suite Workspace    | Enkerli/workspace-plugin          | workspace-plugin-macOS-bundles,workspace-plugin-macOS           | workspace-plugin-Linux          | workspace-plugin-Windows
 TakePlayer         | Enkerli/mtilt-suite               | takeplayer-macos                                                | takeplayer-linux                | -
-Twirl              | Enkerli/twirl-dpf                 | twirl-macos                                                     | twirl-linux                     | -
+Twirl              | Enkerli/twirl-dpf                 | twirl-macos                                                     | twirl-linux                     | twirl-windows
 Vane               | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
 Vane FX            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | -                               | -
 '
@@ -78,11 +82,21 @@ command -v gh >/dev/null || die "gh not found (brew install gh, then gh auth log
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 SRC="$OUT/SOURCES.txt"; : > "$SRC"
 
-# newest artifact by that name, from BRANCH of this repo itself (not a fork's
-# branch of the same name), not expired: "id run sha date"
+# The branch to take REPO's builds from: BRANCH, or its CI_BUILDS_BRANCHES entry.
+branch_for() {
+  local e b="$BRANCH"
+  for e in ${CI_BUILDS_BRANCHES:-}; do
+    [ "${e%%=*}" = "$1" ] && b="${e#*=}"
+  done
+  printf '%s' "$b"
+}
+
+# newest artifact by that name, from the repo's branch (branch_for) in the
+# repo itself (not a fork's branch of the same name), not expired: "id run sha date"
 latest() {
+  local br; br="$(branch_for "$1")"
   gh api "repos/$1/actions/artifacts?name=$2&per_page=50" -q \
-    "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$BRANCH\")
+    "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$br\")
        | select(.workflow_run.head_repository_id == .workflow_run.repository_id)][0]
      | select(. != null) | \"\(.id) \(.workflow_run.id) \(.workflow_run.head_sha[0:7]) \(.created_at)\"" 2>/dev/null \
     | grep -E '^[0-9]+ [0-9]+ ' | head -1
@@ -126,7 +140,8 @@ while IFS="$(printf '\t')" read -r repo arts; do
   if [ "$PLATFORM" = mac ]; then
     for z in "$dest"/*.zip; do [ -e "$z" ] && unpack "$z" "$dest" && rm -f "$z"; done
   fi
-  printf '%-34s %-42s run %s, %s, %s\n' "$repo" "$used" "$run" "$sha" "$when" | tee -a "$SRC"
+  br="$(branch_for "$repo")"; [ "$br" = "$BRANCH" ] && br="" || br=", branch $br"
+  printf '%-34s %-42s run %s, %s, %s%s\n' "$repo" "$used" "$run" "$sha" "$when" "$br" | tee -a "$SRC"
 done < "$WANT"
 
 if [ ${#missing[@]} -gt 0 ]; then

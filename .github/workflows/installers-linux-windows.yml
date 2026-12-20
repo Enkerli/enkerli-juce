@@ -10,12 +10,20 @@
 # Run it from the Actions tab or with
 # `gh workflow run installers-linux-windows.yml -R Enkerli/enkerli-juce`;
 # it also runs when a tool it uses or this file changes on main.
-# Pieces with no build for a platform (the DPF pieces have no Windows build
-# yet) are skipped with a warning.
+# Pieces with no build for a platform (Consort, GloriArp and the Take Player
+# have no Windows build yet; Twirl's DPF build does) are skipped with a warning.
+# To try a piece's branch before it reaches main, dispatch with piece_branches,
+# for example `-f piece_branches="Enkerli/twirl-dpf=windows-build"`; only
+# main's runs are published (publish-downloads.yml).
 name: Installers (Linux, Windows)
 
 on:
   workflow_dispatch:
+    inputs:
+      piece_branches:
+        description: 'Builds from other branches than main, as "owner/repo=branch ..." (tools/ci-builds, CI_BUILDS_BRANCHES)'
+        required: false
+        default: ''
   push:
     branches: [main]
     paths:
@@ -55,6 +63,7 @@ jobs:
       PIECE: ${{ matrix.piece }}
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.plan.outputs.version }}
+      CI_BUILDS_BRANCHES: ${{ inputs.piece_branches }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
       - name: Fetch the Linux builds
@@ -134,6 +143,7 @@ jobs:
       PIECE: ${{ matrix.piece }}
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.plan.outputs.version }}
+      CI_BUILDS_BRANCHES: ${{ inputs.piece_branches }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
       - name: Fetch the Windows builds
