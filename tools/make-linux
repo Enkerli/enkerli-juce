@@ -39,6 +39,7 @@
 # place of any single-piece package (Conflicts/Replaces/Provides), so either
 # route works and they don't fight over files.
 set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 ID_PREFIX="enkerli"
 RETIRED=("Consort Next")
@@ -246,7 +247,8 @@ build_tar() {
 #   ./install.sh --formats vst3,app  only those formats (lv2 vst3 clap app)
 #   ./install.sh --only Flue         only that piece (repeat for more)
 #   sudo ./install.sh --system       for everyone: /usr/local/lib/{lv2,vst3,clap}
-#   ./install.sh --uninstall         take them back out (same choices apply)
+#   ./install.sh --uninstall         take them back out (same choices apply);
+#                                    says when they are also installed in the other place
 #   ./install.sh --check             list libraries this computer is missing
 #   ./install.sh --gui               ask in windows (needs zenity) instead
 #
@@ -422,6 +424,29 @@ while IFS="$(printf '\t')" read -r s piece; do
   fi
 done < "$here/pieces.txt"
 command -v update-desktop-database >/dev/null && update-desktop-database "$MENU" 2>/dev/null || true
+# Uninstalling: the same pieces may also be in the other place (or from apt).
+if [ "$un" = 1 ]; then
+  if [ "$sys" = 1 ]; then o="$HOME/.local"; ol="$HOME/.lv2"; ov="$HOME/.vst3"; oc="$HOME/.clap"
+  else o=/usr/local; ol=$o/lib/lv2; ov=$o/lib/vst3; oc=$o/lib/clap; fi
+  other="" apt=""
+  while IFS="$(printf '\t')" read -r s piece; do
+    want_piece "$piece" "$s" || continue
+    for p in "$ol/$piece.lv2" "$ov/$piece.vst3" "$oc/$piece.clap" "$o/lib/enkerli/$s"; do
+      [ -e "$p" ] && other="$other
+  $p"
+    done
+    for p in "/usr/lib/lv2/$piece.lv2" "/usr/lib/vst3/$piece.vst3" "/usr/lib/clap/$piece.clap" "/usr/lib/enkerli/$s"; do
+      [ -e "$p" ] && apt="$apt
+  $p"
+    done
+  done < "$here/pieces.txt"
+  if [ -n "$other" ]; then
+    if [ "$sys" = 1 ]; then echo "Also installed for you (run ./install.sh --uninstall without sudo for these):$other"
+    else echo "Also installed for everyone (sudo ./install.sh --uninstall --system takes these out):$other"; fi
+  fi
+  [ -n "$apt" ] && echo "Also installed with apt, which takes them out (sudo apt remove enkerli-...):$apt"
+  [ -x "$here/uninstall.sh" ] && [ -n "$other$apt" ] && echo "./uninstall.sh shows everything installed, in every place."
+fi
 if [ "$n" = 0 ]; then echo "Nothing here matched those choices."; exit 1; fi
 if [ "$un" = 1 ]; then echo "Done."; else
   echo "Done. Rescan plug-ins in your host to see them."
@@ -430,6 +455,7 @@ if [ "$un" = 1 ]; then echo "Done."; else
 fi
 SH
   chmod 755 "$dir/install.sh"
+  cp "$HERE/linux-uninstall" "$dir/uninstall.sh" && chmod 755 "$dir/uninstall.sh"
   {
     printf '%s %s for Linux (x86_64)\n\n' "$TITLE" "$VERSION"
     printf 'Holds: %s\n\n' "$(cut -f2 "$STAGE/pieces.txt" | paste -sd, - | sed 's/,/, /g')"
@@ -440,6 +466,9 @@ SH
     printf '  ./install.sh --only Flue        only some pieces (repeat --only)\n'
     printf '  sudo ./install.sh --system      for everyone, under /usr/local\n'
     printf '  ./install.sh --uninstall        takes them out (add --system if you used it)\n'
+    printf '  ./uninstall.sh                  everything of the suite installed, in every\n'
+    printf '                                  place, and what to remove; --duplicates keeps\n'
+    printf '                                  the newest of a piece installed twice; --gui\n'
     printf '  ./install.sh --gui              the same questions in windows (zenity)\n'
     printf '  ./install.sh --check            names any library this computer lacks\n\n'
     printf 'Use without installing (portable)\n'
