@@ -92,16 +92,45 @@ never asks for access to Downloads. Packages are notarized, so nothing needs
 its quarantine flag cleared. For plug-ins you built yourself, use
 [`mac-install`](tools/mac-install) instead.
 
+**Where it goes.** Installer's Destination Select page asks:
+**Install for all users of this computer** puts plug-ins in
+`/Library/Audio/Plug-Ins` and apps in `/Applications` (an administrator's
+password); **Install for me only** puts them in `~/Library/Audio/Plug-Ins` and
+`~/Applications` (no password). Hosts load both, so keep to one: a piece in
+both places is two copies, and a host may show the older one.
+`pkg-install --terminal` installs for everyone, `pkg-install --terminal --for-me`
+for you only, and either says first when a piece is already in the other place.
+[`mac-install`](tools/mac-install) (what you built yourself) uses the "for me
+only" places.
+
 Every package also carries **MTILT library and uninstaller**, ticked and
 first in Customize. It makes the suite library's folders in your home folder
-(nothing already there is changed) and puts **Uninstall MTILT Suite** in
-`/Applications/MTILT Suite`. Open that to see what is installed and move the
-pieces you name to the Trash, every format of each. Finder asks for your
-password for what the package put in `/Library`. Your library (takes, styles,
-choices) stays unless you also type `library`, and its iCloud copy always
-stays. The same script is [`tools/mac-uninstall`](tools/mac-uninstall)
-(`--list`, `--all`, `--library`, `--dry-run`); it also removes what
-`mac-install` put in your own `~/Library`.
+(nothing already there is changed) and puts the app **Uninstall MTILT Suite**
+in an `MTILT Suite` folder of the Applications folder you chose. The app shows
+what is installed in both places and offers:
+
+- **Remove…**: pick pieces, one place at a time ("Flue, for everyone (AU,
+  VST3, App)"), and the library if you want it gone too. Everything goes to
+  the Trash (Put Back brings it back); Finder asks for the password once for
+  what was installed for everyone.
+- **Clean Up Duplicates…**: for each piece installed twice, keep the newest
+  copy (higher version, else built last), or choose which copy stays.
+
+Your library (takes, styles, choices) stays unless you choose it, and its
+iCloud copy always stays. The work is done by
+[`tools/mac-uninstall`](tools/mac-uninstall), which is also the Terminal
+version, inside the app:
+
+```bash
+u="/Applications/MTILT Suite/Uninstall MTILT Suite.app/Contents/Resources/mac-uninstall"
+"$u" --list                       # what is installed, where, and what is installed twice
+"$u" --duplicates                 # keep the newest copy of each (asks first)
+"$u" --duplicates --keep home     # keep the "for me only" copies instead
+"$u" --where system flue          # remove only everyone's copy of Flue
+```
+
+It also finds what `mac-install` put in your own `~/Library`; on a Mac with
+only that, run [`tools/mac-uninstall`](tools/mac-uninstall) from this checkout.
 
 ### Installing on Linux: `linux-install`
 
@@ -119,6 +148,18 @@ chmod +x ~/bin/linux-install
 ~/bin/linux-install --deb suite                # the whole suite's .deb through apt
 ~/bin/linux-install --uninstall flue           # take Flue back out
 ```
+
+Each tarball also has `./uninstall.sh` ([`tools/linux-uninstall`](tools/linux-uninstall)):
+it lists the suite's plug-ins and apps in every place (for you in `~/.lv2`,
+`~/.vst3`, `~/.clap` and `~/.local`; for everyone in `/usr/local`; from apt in
+`/usr/lib`), removes what you name, and `--duplicates` keeps the newest copy
+of a piece installed more than once. `--gui` asks in windows. Uninstalling
+with `install.sh --uninstall` says when the same pieces are also in the
+other place.
+
+On **Windows**, the setup.exe asks first whether to install for everyone or
+for you only, says so when the suite is already installed the other way, and
+each install is uninstalled from Settings, Apps, Installed apps.
 
 Without `gh`, download `<piece>-linux` from a run's page, unpack the
 tarball and run `./install.sh` (it asks), `./install.sh --help` for the
