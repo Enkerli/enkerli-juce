@@ -21,7 +21,7 @@
 # Where: in the Installer window, the Destination Select page asks ("Install
 # for all users of this computer" or "Install for me only"). Keep to one: a
 # piece installed in both places is two copies, and a host may show the older
-# one. Uninstall MTILT Suite's "Tidy Up" (or mac-uninstall
+# one. Uninstall MTILT Suite.command (mac-uninstall
 # --duplicates) keeps the newest. Before installing, this script says when a
 # piece you picked is already installed in the other place.
 #

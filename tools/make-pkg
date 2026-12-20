@@ -31,13 +31,15 @@
 # (com.enkerli.suite.library), first in Customize and ticked: it makes the
 # suite library's folders for the account installing (Application
 # Support/MTILT/Library with items/ and changes/, Music/MTILT/Takes, and a note
-# saying what they are), changing nothing already there, and puts the app
-# "Uninstall MTILT Suite" in the MTILT Suite folder of Applications. That app
-# (tools/mac-uninstaller, compiled here with osacompile) asks in windows what
-# to remove, in both places, and offers to clean up pieces installed twice;
-# tools/mac-uninstall, in its Resources, does the work and is the Terminal
-# version. Uninstalling the plug-ins leaves the library; the uninstaller asks
-# about it separately (mtilt-suite LIBRARY_SPEC §12).
+# saying what they are), changing nothing already there, and puts
+# "Uninstall MTILT Suite.command" (tools/mac-uninstall) in the MTILT Suite
+# folder of Applications. Double-clicked, it opens in Terminal, lists what is
+# installed in both places and asks what to remove; it also offers to clean
+# up pieces installed twice, gather each piece in one place and clear test
+# builds. Uninstalling the plug-ins leaves the library; the uninstaller asks
+# about it separately (mtilt-suite LIBRARY_SPEC §12). An AppleScript app was
+# tried here on 2026-12-20 and taken out (slow); a native app is parked in
+# mtilt-suite's backlog (item 21).
 #
 # Where things go: Installer's "Destination Select" page asks.
 #   Install for all users of this computer (an administrator's password):
@@ -109,7 +111,7 @@ if [ -n "$NOTARY_PROFILE" ] || [ -n "$NOTARY_KEY" ]; then
   fi
 fi
 if [ "$DRY" = 0 ]; then
-  for t in pkgbuild productbuild codesign lipo osacompile plutil /usr/libexec/PlistBuddy; do
+  for t in pkgbuild productbuild codesign lipo /usr/libexec/PlistBuddy; do
     command -v "$t" >/dev/null || die "$t not found; this runs on macOS with Xcode's command line tools"
   done
 fi
@@ -221,23 +223,8 @@ done < "$LIST"
 # in their home folder, so the folders must be theirs).
 LIBID="$ID_PREFIX.library"
 mkdir -p "$WORK/stage/library/MTILT Suite" "$WORK/scripts-lib"
-UAPP="$WORK/stage/library/MTILT Suite/Uninstall MTILT Suite.app"
-osacompile -o "$UAPP" "$HERE/mac-uninstaller/Uninstall MTILT Suite.applescript"
-cp "$HERE/mac-uninstall" "$UAPP/Contents/Resources/mac-uninstall"
-chmod 755 "$UAPP/Contents/Resources/mac-uninstall"
-UPL="$UAPP/Contents/Info.plist"
-plutil -replace CFBundleIdentifier -string "$ID_PREFIX.uninstaller" "$UPL"
-plutil -replace CFBundleShortVersionString -string "$VERSION" "$UPL"
-plutil -replace NSAppleEventsUsageDescription \
-       -string "Uninstall MTILT Suite asks Finder to move what you choose to the Trash, so Put Back can bring it back." "$UPL"
-if [ -n "$APP_ID" ]; then
-  # Hardened like the rest, and allowed to send Apple events (to Finder, for the Trash).
-  say "sign Uninstall MTILT Suite"
-  printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>com.apple.security.automation.apple-events</key><true/></dict></plist>\n' > "$WORK/uninstaller.entitlements"
-  codesign --force --timestamp --options runtime --entitlements "$WORK/uninstaller.entitlements" \
-           --sign "$APP_ID" ${KC[@]+"${KC[@]}"} "$UAPP"
-  codesign --verify --strict --deep "$UAPP"
-fi
+cp "$HERE/mac-uninstall" "$WORK/stage/library/MTILT Suite/Uninstall MTILT Suite.command"
+chmod 755 "$WORK/stage/library/MTILT Suite/Uninstall MTILT Suite.command"
 cat > "$WORK/scripts-lib/postinstall" <<'SH'
 #!/bin/sh
 # The suite library's folders, for the person installing; nothing already there is changed.
@@ -263,10 +250,10 @@ and the edits made to them (tags, ratings, the trash) in changes/.
 Every piece of the suite reads and writes this same folder.
 
 Removing a plugin leaves this folder where it is: it is your material.
-To remove it too, open Uninstall MTILT Suite (in the MTILT Suite folder of
-Applications, or of Applications in your home folder), choose Remove, then
-"Your MTILT library". It moves this folder and your takes to the Trash;
-nothing is deleted.
+To remove it too, open Uninstall MTILT Suite.command (in the MTILT Suite
+folder of Applications, or of Applications in your home folder) and type
+"library". It moves this folder and your takes to the Trash; nothing is
+deleted.
 TXT
 fi
 exit 0
@@ -298,23 +285,25 @@ The next page, Destination Select, asks where:
 
 Hosts (Logic, Bitwig, Live...) find both. Choose one and keep to it: a piece
 installed in both places is two copies, and a host may show the older one.
-If that happens, Uninstall MTILT Suite's "Tidy Up" keeps the
-newest copy of each, or gathers every piece in the place you choose.
+If that happens, Uninstall MTILT Suite.command keeps the newest copy of each
+(type "duplicates"), or gathers every piece in the place you choose.
 
 Customize lets you leave out pieces or formats. Rescan plug-ins in your host,
 or restart it, to see changes.
 $([ "$ARCHS" = arm64 ] && printf '\nThese builds are for Apple Silicon Macs only.\n')
 MTILT library (ticked, first in Customize) makes the suite library's folders
-for you, where every piece keeps your takes, styles and choices, and puts the
-app "Uninstall MTILT Suite" in an MTILT Suite folder of the Applications
+for you, where every piece keeps your takes, styles and choices, and puts
+"Uninstall MTILT Suite.command" in an MTILT Suite folder of the Applications
 folder you chose.
 
 UNINSTALLING
-Open Uninstall MTILT Suite. It shows what is installed, in both places, and
-moves what you choose to the Trash ($EX, say, in every format), asking for
-the password only for what was installed for all users. Nothing is deleted:
-Put Back in the Trash brings it back. Your library stays unless you choose
-it too.
+Double-click Uninstall MTILT Suite.command; it opens in Terminal. It shows
+what is installed, in both places, and moves what you name to the Trash
+($EX, say, in every format), asking for the password only for what was
+installed for all users. It also offers "duplicates", "gather for me",
+"gather for everyone" and "strays" (test builds) when there is something to
+tidy. Nothing is deleted: Put Back in the Trash brings it back. Your library
+stays unless you also type "library".
 TXT
 {
   printf '<?xml version="1.0" encoding="utf-8"?>\n<installer-gui-script minSpecVersion="2">\n'
@@ -334,7 +323,7 @@ TXT
   done < "$WORK/made"
   printf '    </line>\n  </choices-outline>\n'
   printf '  <choice id="library" title="MTILT library and uninstaller" description="%s"><pkg-ref id="%s"/></choice>\n' \
-    "$(xml "The folders where every piece keeps your takes, styles and choices, and the app Uninstall MTILT Suite, in an MTILT Suite folder of Applications.")" "$LIBID"
+    "$(xml "The folders where every piece keeps your takes, styles and choices, and Uninstall MTILT Suite.command, in an MTILT Suite folder of Applications.")" "$LIBID"
   printf '  <pkg-ref id="%s" version="%s" onConclusion="none">library.pkg</pkg-ref>\n' "$LIBID" "$VERSION"
   prev=""
   while IFS="$(printf '\t')" read -r piece fmt s id; do

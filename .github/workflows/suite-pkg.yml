@@ -25,7 +25,6 @@ on:
     paths:
       - tools/make-pkg
       - tools/mac-uninstall
-      - tools/mac-uninstaller/**
       - tools/tests/mac-uninstall.sh
       - tools/ci-builds
       - tools/ci-mac-bundles
@@ -136,7 +135,7 @@ jobs:
           cp bundles/SOURCES.txt dist/
 
       # One package is installed on the runner and taken off again, end to end: the
-      # library component, the uninstaller app it puts in the MTILT Suite folder,
+      # library component, the uninstaller it puts in the MTILT Suite folder,
       # both places (for everyone with sudo, for me only without), the duplicate
       # that makes, and mac-uninstall cleaning it up, gathering it in one place
       # and removing the rest.
@@ -153,11 +152,8 @@ jobs:
 
           # For everyone.
           sudo installer -pkg "dist/$PIECE.pkg" -target /
-          app="/Applications/MTILT Suite/Uninstall MTILT Suite.app"
-          u="$app/Contents/Resources/mac-uninstall"
+          u="/Applications/MTILT Suite/Uninstall MTILT Suite.command"
           test -x "$u" || { echo "no uninstaller at $u"; exit 1; }
-          osadecompile "$app/Contents/Resources/Scripts/main.scpt" > /dev/null
-          plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" | grep -qx com.enkerli.suite.uninstaller
           pkgutil --pkgs | grep com.enkerli.suite
           "$u" --list | tee "$RUNNER_TEMP/list.txt"
           grep -q "Flue  *for everyone" "$RUNNER_TEMP/list.txt" || { echo "the uninstaller doesn't see Flue for everyone"; exit 1; }
@@ -165,7 +161,7 @@ jobs:
           # For me only: a second copy, in the home folder, no sudo.
           installer -pkg "dist/$PIECE.pkg" -target CurrentUserHomeDirectory
           ls "$HOME/Library/Audio/Plug-Ins/"*/Flue.* > /dev/null
-          test -x "$HOME/Applications/MTILT Suite/Uninstall MTILT Suite.app/Contents/Resources/mac-uninstall"
+          test -x "$HOME/Applications/MTILT Suite/Uninstall MTILT Suite.command"
           grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --volume "$HOME" --pkgs)" || { echo "no receipts for me only"; exit 1; }
           "$u" --list | tee "$RUNNER_TEMP/both.txt"
           grep -q "Flue  *for you only" "$RUNNER_TEMP/both.txt" || { echo "the uninstaller doesn't see Flue for me only"; exit 1; }

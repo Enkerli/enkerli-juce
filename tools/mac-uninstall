@@ -3,9 +3,9 @@
 # too if you want it gone; and when a piece is installed twice (once for you,
 # once for everyone), keep the newest copy. Everything goes to the Trash,
 # never deleted: Finder's Put Back brings it back until you empty the Trash.
-# The other half of mac-install and make-pkg. "Uninstall MTILT Suite", the app
-# the installer package puts in the MTILT Suite folder of Applications, asks
-# its questions in windows and runs this script to do the work.
+# The other half of mac-install and make-pkg: the installer package puts it
+# in the MTILT Suite folder of Applications as "Uninstall MTILT Suite.command",
+# which opens in Terminal when double-clicked.
 #
 #   mac-uninstall                      what is installed, and ask what to remove
 #   mac-uninstall --list               what is installed, where, and stop
@@ -47,7 +47,7 @@
 # of each format is copied there (ditto, keeping its signature and dates)
 # and the copy it came from, and any older copy, go to the Trash. Copying
 # into /Library or /Applications needs an administrator's password: sudo
-# in Terminal, macOS's own password window from the app.
+# in Terminal, macOS's own password window when there is no Terminal (--gui).
 #
 # Strays: bundles of ours that are not one of the suite's pieces (KNOWN below,
 # the pieces CI builds plus ones built only on your Mac, like Frankensax):
@@ -88,7 +88,8 @@
 # other); then "library<TAB>path" lines. With --gather, --tsv prints the plan
 # instead: "copy<TAB>piece<TAB>format<TAB>from<TAB>to" and
 # "trash<TAB>piece<TAB>format<TAB>path" lines.
-# --gui is --yes without Terminal: system receipts it can't forget without a
+# --gui (for a program that asks its own questions in windows, like the
+# native app parked in mtilt-suite's backlog) is --yes without Terminal: system receipts it can't forget without a
 # password are printed as "forget-system<TAB>receipt" lines for the caller.
 #
 # For tests: MTILT_ROOT puts / under another folder (HOME stays HOME), and

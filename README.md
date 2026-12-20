@@ -105,39 +105,40 @@ only" places.
 
 Every package also carries **MTILT library and uninstaller**, ticked and
 first in Customize. It makes the suite library's folders in your home folder
-(nothing already there is changed) and puts the app **Uninstall MTILT Suite**
-in an `MTILT Suite` folder of the Applications folder you chose. The app shows
-what is installed in both places and offers:
+(nothing already there is changed) and puts **Uninstall MTILT Suite.command**
+in an `MTILT Suite` folder of the Applications folder you chose. Double-click
+it and it opens in Terminal: it shows what is installed in both places, then
+asks what to move to the Trash. Type piece names, `all` or `library`, or, when
+there is something to tidy:
 
-- **Remove…**: pick pieces, one place at a time ("Flue, for everyone (AU,
-  VST3, App)"), and the library if you want it gone too. Everything goes to
-  the Trash (Put Back brings it back); Finder asks for the password once for
-  what was installed for everyone.
-- **Tidy Up…**, when there is something to tidy:
-  - *clean up duplicates*: for each piece installed twice, keep the newest
-    copy (higher version, else the newest files), or choose which copy stays;
-  - *gather each piece in one place*: for you only or for everyone; the
-    newest copy of each format is copied there and the others go to the Trash
-    (a piece can end up split after a cleanup, with its plug-ins in one place
-    and its app in the other);
-  - *clear test builds and old names*: bundles of ours that are not pieces of
-    the suite (BridgePilot, a "Test" build, an old name), listed first, with
-    the test builds chosen to start with.
+- `duplicates`: for each piece installed twice, keep the newest copy (higher
+  version, else the newest files);
+- `gather for me` or `gather for everyone`: put each piece in one place; the
+  newest copy of each format is copied there and the others go to the Trash
+  (a piece can end up split, with its plug-ins in one place and its app in
+  the other);
+- `strays`: bundles of ours that are not pieces of the suite (BridgePilot, a
+  "Test" build, an old name), listed first; then type `tests`, names or `all`.
 
-Your library (takes, styles, choices) stays unless you choose it, and its
-iCloud copy always stays. The work is done by
-[`tools/mac-uninstall`](tools/mac-uninstall), which is also the Terminal
-version, inside the app:
+Add `for me` or `for everyone` to a removal to take only that place's copies.
+Everything goes to the Trash (Put Back brings it back); Finder asks for the
+password once for what was installed for everyone. Your library (takes,
+styles, choices) stays unless you type `library`, and its iCloud copy always
+stays. The same script is [`tools/mac-uninstall`](tools/mac-uninstall), with
+options for each of these:
 
 ```bash
-u="/Applications/MTILT Suite/Uninstall MTILT Suite.app/Contents/Resources/mac-uninstall"
-"$u" --list                       # what is installed, where, and what is installed twice
+u="/Applications/MTILT Suite/Uninstall MTILT Suite.command"
+"$u" --list                       # what is installed, where, and what to tidy
 "$u" --duplicates                 # keep the newest copy of each (asks first)
 "$u" --duplicates --keep home     # keep the "for me only" copies instead
 "$u" --gather home                # every piece in your home folder (system: for everyone)
 "$u" --strays                     # test builds and old names: list, then ask which go
 "$u" --where system flue          # remove only everyone's copy of Flue
 ```
+
+An AppleScript version with windows was tried and taken out (slow); a native
+app is parked in mtilt-suite's backlog.
 
 It also finds what `mac-install` put in your own `~/Library`; on a Mac with
 only that, run [`tools/mac-uninstall`](tools/mac-uninstall) from this checkout.
