@@ -114,7 +114,7 @@ what is installed in both places and offers:
   the Trash (Put Back brings it back); Finder asks for the password once for
   what was installed for everyone.
 - **Clean Up Duplicates…**: for each piece installed twice, keep the newest
-  copy (higher version, else built last), or choose which copy stays.
+  copy (higher version, else the newest files), or choose which copy stays.
 
 Your library (takes, styles, choices) stays unless you choose it, and its
 iCloud copy always stays. The work is done by

@@ -407,7 +407,7 @@ while IFS="$(printf '\t')" read -r s piece; do
     src="$here/$fmt/$piece.$fmt"; [ -e "$src" ] || continue
     case $fmt in lv2) dest="$LV2" ;; vst3) dest="$VST3" ;; clap) dest="$CLAP" ;; esac
     rm -rf "${dest:?}/$piece.$fmt"
-    if [ "$un" = 0 ]; then mkdir -p "$dest"; cp -R "$src" "$dest/"; echo "  $dest/$piece.$fmt"
+    if [ "$un" = 0 ]; then mkdir -p "$dest"; cp -Rp "$src" "$dest/"; echo "  $dest/$piece.$fmt"
     else echo "  removed $dest/$piece.$fmt"; fi
     n=$((n + 1))
   done
@@ -416,7 +416,7 @@ while IFS="$(printf '\t')" read -r s piece; do
     n=$((n + 1))
     if [ "$un" = 1 ]; then echo "  removed $piece app"; continue; fi
     mkdir -p "$APPS" "$BIN" "$MENU"
-    cp -R "$here/apps/$s" "$APPS/"
+    cp -Rp "$here/apps/$s" "$APPS/"
     ln -s "$APPS/$s/$piece" "$BIN/$s"
     printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s, from the MTILT Suite\nExec="%s"\nIcon=audio-x-generic\nTerminal=false\nCategories=AudioVideo;Audio;Music;\n' \
       "$piece" "$piece" "$APPS/$s/$piece" > "$MENU/com.enkerli.$s.desktop"

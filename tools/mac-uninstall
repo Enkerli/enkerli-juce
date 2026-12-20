@@ -33,7 +33,7 @@
 #
 # Duplicates: the copies of one piece in one format (Consort's VST3, say).
 # The newest is the one with the higher version; with the same version (or
-# none), the one built last. --duplicates moves every other copy to the
+# none), the one whose program file is newest (usually the one built last). --duplicates moves every other copy to the
 # Trash, after asking; --keep home or --keep system keeps the copy in that
 # place whatever its age.
 #
@@ -213,7 +213,7 @@ show_dupes() {   # the copies of each duplicated piece, which stays and which go
   awk -F'\t' '$9>1' "$TABLE" | sort -t "$TAB" -k1,1f -k2,2 -k8,8r | while IFS="$TAB" read -r name fmt place path id ver when keep n; do
     v="$ver"; [ "$v" = - ] && v="no version"
     if [ "$keep" = 1 ]; then mark="keep"; else mark="move"; fi
-    printf '  %-4s %-18s %-5s %-30s %-12s built %s\n' "$mark" "$name" "$fmt" "$(place_name "$place" "$fmt")" "$v" "$(day "$when")"
+    printf '  %-4s %-18s %-5s %-30s %-12s dated %s\n' "$mark" "$name" "$fmt" "$(place_name "$place" "$fmt")" "$v" "$(day "$when")"
   done
 }
 

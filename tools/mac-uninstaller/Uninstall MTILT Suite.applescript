@@ -185,7 +185,7 @@ on copyLine(c)
 	else
 		set v to "version " & v
 	end if
-	return "the copy " & my placeLabel(pPlace of c) & " (" & v & ", built " & (pDay of c) & ")"
+	return "the copy " & my placeLabel(pPlace of c) & " (" & v & ", dated " & (pDay of c) & ")"
 end copyLine
 
 on duplicatesFlow(tool, installed, dupes)
@@ -200,7 +200,7 @@ on duplicatesFlow(tool, installed, dupes)
 			end if
 		end repeat
 	end repeat
-	set msg to msg & return & return & "The newest is the higher version, or with the same version the one built last."
+	set msg to msg & return & return & "The newest is the higher version, or with the same version the one with the newest files."
 	set choice to button returned of (display dialog msg buttons {"Back", "Let Me Choose...", "Keep the Newest"} default button "Keep the Newest" cancel button "Back" with title appTitle with icon note)
 	set paths to {}
 	if choice is "Keep the Newest" then

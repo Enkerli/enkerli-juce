@@ -22,7 +22,8 @@
 #   with apt       /usr/lib/{lv2,vst3,clap,enkerli}  (the .deb packages)
 # Hosts load from all of them, so a piece in two is two copies, and which one
 # a host shows can be the older. Duplicates are the copies of one piece in
-# one format; the newest is the one built last.
+# one format; the newest is the one whose files are newest (usually the
+# one built last: install.sh and apt keep the build's dates).
 #
 # What is yours goes to the Trash when the desktop has one (gio trash), so it
 # can be put back; what is in /usr/local is removed with sudo (it asks); what
@@ -140,7 +141,7 @@ show() {
 show_dupes() {
   awk -F'\t' '$8>1' "$TABLE" | sort -t "$TAB" -k1,1f -k2,2 -k7,7r | while IFS="$TAB" read -r name fmt place path when pkg keep n; do
     if [ "$keep" = 1 ]; then m=keep; else m=move; fi
-    printf '  %-4s %-18s %-4s %-27s built %s\n' "$m" "$name" "$fmt" "$(place_name "$place")" "$(day "$when")"
+    printf '  %-4s %-18s %-4s %-27s dated %s\n' "$m" "$name" "$fmt" "$(place_name "$place")" "$(day "$when")"
   done
 }
 
