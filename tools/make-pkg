@@ -298,11 +298,11 @@ The next page, Destination Select, asks where:
 
 Hosts (Logic, Bitwig, Live...) find both. Choose one and keep to it: a piece
 installed in both places is two copies, and a host may show the older one.
-If that happens, Uninstall MTILT Suite's "Clean Up Duplicates" keeps the
-newest copy of each.
+If that happens, Uninstall MTILT Suite's "Tidy Up" keeps the
+newest copy of each, or gathers every piece in the place you choose.
 
-Customize lets you leave out pieces or formats. Restart Logic, or rescan in
-your host, to see changes.
+Customize lets you leave out pieces or formats. Rescan plug-ins in your host,
+or restart it, to see changes.
 $([ "$ARCHS" = arm64 ] && printf '\nThese builds are for Apple Silicon Macs only.\n')
 MTILT library (ticked, first in Customize) makes the suite library's folders
 for you, where every piece keeps your takes, styles and choices, and puts the

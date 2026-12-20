@@ -113,8 +113,16 @@ what is installed in both places and offers:
   VST3, App)"), and the library if you want it gone too. Everything goes to
   the Trash (Put Back brings it back); Finder asks for the password once for
   what was installed for everyone.
-- **Clean Up Duplicates…**: for each piece installed twice, keep the newest
-  copy (higher version, else the newest files), or choose which copy stays.
+- **Tidy Up…**, when there is something to tidy:
+  - *clean up duplicates*: for each piece installed twice, keep the newest
+    copy (higher version, else the newest files), or choose which copy stays;
+  - *gather each piece in one place*: for you only or for everyone; the
+    newest copy of each format is copied there and the others go to the Trash
+    (a piece can end up split after a cleanup, with its plug-ins in one place
+    and its app in the other);
+  - *clear test builds and old names*: bundles of ours that are not pieces of
+    the suite (BridgePilot, a "Test" build, an old name), listed first, with
+    the test builds chosen to start with.
 
 Your library (takes, styles, choices) stays unless you choose it, and its
 iCloud copy always stays. The work is done by
@@ -126,6 +134,8 @@ u="/Applications/MTILT Suite/Uninstall MTILT Suite.app/Contents/Resources/mac-un
 "$u" --list                       # what is installed, where, and what is installed twice
 "$u" --duplicates                 # keep the newest copy of each (asks first)
 "$u" --duplicates --keep home     # keep the "for me only" copies instead
+"$u" --gather home                # every piece in your home folder (system: for everyone)
+"$u" --strays                     # test builds and old names: list, then ask which go
 "$u" --where system flue          # remove only everyone's copy of Flue
 ```
 
