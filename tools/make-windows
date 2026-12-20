@@ -38,6 +38,10 @@
 #       For you only:  %LOCALAPPDATA%\Programs\Common\VST3 and ...\CLAP (where
 #                      VST3 and CLAP hosts look for one person's plug-ins),
 #                      apps in %LOCALAPPDATA%\Programs\Enkerli
+#     Installing for one place when the suite is already in the other says
+#     so first (two copies of a plug-in, and a host may load the older one).
+#     Each install is its own entry in Settings, Apps, Installed apps, where
+#     it is uninstalled.
 #     Apps get a Start menu entry under MTILT Suite. The suite's and a piece's
 #     installers put the same files in the same places, so either can update
 #     the other's (each keeps its own uninstaller).
@@ -262,11 +266,40 @@ ISS
     printf '\n[Run]\n'
     printf 'Filename: "{tmp}\\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Microsoft Visual C++ runtime the plug-ins need..."; Flags: waituntilterminated; Check: IsAdminInstallMode and VCRedistNeeded\n'
   fi
+  # Installed for everyone and for one person, the suite is two copies of each
+  # plug-in (hosts look in both folders): say so before installing a second one.
+  cat <<'CODE'
+
+[Code]
+// True when an MTILT Suite installer (the suite's or a piece's) has installed
+// in the other place: for everyone when this is for one person, or the reverse.
+function OtherPlaceHasSuite(var Where: String): Boolean;
+var Names: TArrayOfString; I: Integer; Root: Integer;
+begin
+  Result := False;
+  if IsAdminInstallMode then begin Root := HKCU; Where := 'for you only'; end
+  else begin Root := HKLM64; Where := 'for everyone on this computer'; end;
+  if RegGetSubkeyNames(Root, 'Software\Microsoft\Windows\CurrentVersion\Uninstall', Names) then
+    for I := 0 to GetArrayLength(Names) - 1 do
+      if (Pos('com.enkerli.suite', Lowercase(Names[I])) = 1) and (Pos('_is1', Lowercase(Names[I])) > 0) then
+        Result := True;
+end;
+
+procedure InitializeWizard();
+var Where, Here: String;
+begin
+  if OtherPlaceHasSuite(Where) then begin
+    if IsAdminInstallMode then Here := 'for everyone' else Here := 'for you only';
+    SuppressibleMsgBox('Some of the MTILT Suite is already installed ' + Where + '. Installing it ' + Here + ' as well makes a second copy of each plug-in, and a host may load the older one.'
+      + #13#10#13#10 + 'To keep one copy, either cancel and run this installer again choosing the other option at the start, or afterwards remove the other copy in Settings, Apps, Installed apps (it is listed as MTILT Suite, or by the piece''s name).',
+      mbInformation, MB_OK, IDOK);
+  end;
+end;
+CODE
   if [ -n "$VCVER" ]; then
     vmin="$(printf '%s' "$VCVER" | cut -d. -f2)"; vbld="$(printf '%s' "$VCVER" | cut -d. -f3)"
     cat <<CODE
 
-[Code]
 // True when this computer lacks the Visual C++ 2015-2022 runtime (x64), or
 // has one older than $VCVER, the one these builds were made with.
 function VCRedistNeeded(): Boolean;
