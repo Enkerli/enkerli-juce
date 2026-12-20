@@ -25,6 +25,8 @@ on:
     paths:
       - tools/make-pkg
       - tools/mac-uninstall
+      - tools/mac-uninstaller/**
+      - tools/tests/mac-uninstall.sh
       - tools/ci-builds
       - tools/ci-mac-bundles
       - .github/workflows/suite-pkg.yml
@@ -43,6 +45,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
       - id: list
         run: echo "pieces=$(tools/ci-builds --list --platform mac | jq -c '["MTILT Suite"] + .')" >> "$GITHUB_OUTPUT"
+      - name: Uninstaller tests (fake bundles)
+        run: tools/tests/mac-uninstall.sh
 
   pkg:
     name: ${{ matrix.piece }}
@@ -132,26 +136,56 @@ jobs:
           cp bundles/SOURCES.txt dist/
 
       # One package is installed on the runner and taken off again, end to end: the
-      # library component, the uninstaller it puts in /Applications/MTILT Suite, and
-      # mac-uninstall finding the piece in /Library and /Applications and moving it.
+      # library component, the uninstaller app it puts in the MTILT Suite folder,
+      # both places (for everyone with sudo, for me only without), the duplicate
+      # that makes, and mac-uninstall cleaning it up and removing the rest.
       # MTILT_TRASH stands in for Finder, which a runner can't drive.
       - name: Install and uninstall (Flue)
         if: steps.fetch.outputs.ok == 'true' && matrix.piece == 'Flue'
         run: |
           set -euo pipefail
+          tools/tests/mac-uninstall.sh   # the same tests as on Linux, with macOS's bash 3.2, stat and date
           pkgutil --expand "dist/$PIECE.pkg" "$RUNNER_TEMP/x"
           test -d "$RUNNER_TEMP/x/library.pkg" || { echo "no library component in the package"; exit 1; }
+          grep -q 'enable_currentUserHome="true"' "$RUNNER_TEMP/x/Distribution" || { echo "no 'for me only' choice"; exit 1; }
+          grep -q 'enable_localSystem="true"' "$RUNNER_TEMP/x/Distribution" || { echo "no 'for everyone' choice"; exit 1; }
+
+          # For everyone.
           sudo installer -pkg "dist/$PIECE.pkg" -target /
-          u="/Applications/MTILT Suite/Uninstall MTILT Suite.command"
+          app="/Applications/MTILT Suite/Uninstall MTILT Suite.app"
+          u="$app/Contents/Resources/mac-uninstall"
           test -x "$u" || { echo "no uninstaller at $u"; exit 1; }
+          osadecompile "$app/Contents/Resources/Scripts/main.scpt" > /dev/null
+          plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" | grep -qx com.enkerli.suite.uninstaller
           pkgutil --pkgs | grep com.enkerli.suite
           "$u" --list | tee "$RUNNER_TEMP/list.txt"
-          grep -q "Flue" "$RUNNER_TEMP/list.txt" || { echo "the uninstaller doesn't see Flue"; exit 1; }
-          sudo env HOME="$HOME" MTILT_TRASH="$RUNNER_TEMP/trash" "$u" --yes flue
+          grep -q "Flue  *for everyone" "$RUNNER_TEMP/list.txt" || { echo "the uninstaller doesn't see Flue for everyone"; exit 1; }
+
+          # For me only: a second copy, in the home folder, no sudo.
+          installer -pkg "dist/$PIECE.pkg" -target CurrentUserHomeDirectory
+          ls "$HOME/Library/Audio/Plug-Ins/"*/Flue.* > /dev/null
+          test -x "$HOME/Applications/MTILT Suite/Uninstall MTILT Suite.app/Contents/Resources/mac-uninstall"
+          pkgutil --volume "$HOME" --pkgs | grep -q "^com.enkerli.suite.flue\." || { echo "no receipts for me only"; exit 1; }
+          "$u" --list | tee "$RUNNER_TEMP/both.txt"
+          grep -q "Flue  *for you only" "$RUNNER_TEMP/both.txt" || { echo "the uninstaller doesn't see Flue for me only"; exit 1; }
+          grep -q "Installed twice" "$RUNNER_TEMP/both.txt" || { echo "the duplicate isn't flagged"; exit 1; }
+          "$u" --duplicates --dry-run
+
+          # Keep the copy for me only; everyone's goes, with its receipts.
+          sudo env HOME="$HOME" MTILT_TRASH="$RUNNER_TEMP/trash-root" "$u" --duplicates --keep home --yes
+          ! ls /Library/Audio/Plug-Ins/*/Flue.* 2>/dev/null || { echo "everyone's Flue is still installed"; exit 1; }
+          ls "$HOME/Library/Audio/Plug-Ins/"*/Flue.* > /dev/null || { echo "my Flue went too"; exit 1; }
+          ! pkgutil --pkgs | grep -q "^com.enkerli.suite.flue\." || { echo "everyone's Flue receipts are still there"; exit 1; }
+          "$u" --list | tee "$RUNNER_TEMP/one.txt"
+          ! grep -q "Installed twice" "$RUNNER_TEMP/one.txt" || { echo "still installed twice"; exit 1; }
+
+          # Then the rest, by name: what is left is mine, so no sudo, and my receipts go too.
+          env MTILT_TRASH="$RUNNER_TEMP/trash-mine" "$u" --yes flue
           "$u" --list | tee "$RUNNER_TEMP/after.txt"
           ! grep -q "Flue" "$RUNNER_TEMP/after.txt" || { echo "Flue is still installed"; exit 1; }
           ! pkgutil --pkgs | grep -q "^com.enkerli.suite.flue\." || { echo "Flue's receipts are still there"; exit 1; }
-          ls "$RUNNER_TEMP/trash"
+          ! pkgutil --volume "$HOME" --pkgs | grep -q "^com.enkerli.suite.flue\." || { echo "my Flue receipts are still there"; exit 1; }
+          ls "$RUNNER_TEMP/trash-root" "$RUNNER_TEMP/trash-mine"
 
       - name: Upload the package
         if: steps.fetch.outputs.ok == 'true'
