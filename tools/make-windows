@@ -22,9 +22,11 @@
 #                      into the setup.exe, run when installing for everyone on a
 #                      computer that lacks that runtime or has an older one
 #
-# DIR is searched at any depth for *.vst3 (JUCE's bundle folder), *.clap, and
-# a standalone app: <piece>.exe next to the plug-ins' piece names, with any
-# .dll beside it.
+# DIR is searched at any depth for *.vst3 (JUCE's bundle folder), *.clap (a
+# file, or DPF's folder holding the .clap and its resources), and a
+# standalone app: <piece>.exe next to the plug-ins' piece names, with any .dll
+# and any resources\ folder beside it (DPF's: Twirl's page). A piece whose
+# files are named in lower case (twirl.vst3) shows capitalised (Twirl).
 #
 # What comes out, in the output folder:
 #   <piece>-<version>-windows-x64-setup.exe (mtilt-suite-… for the whole suite)
@@ -60,6 +62,14 @@ say() { printf '== %s\n' "$*"; }
 slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//'; }
 ident() { slug "$1" | tr '-' '_'; }
 winpath() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+# How a piece reads: as its files are named, or capitalised when they're all
+# lower case (DPF's twirl.vst3 is Twirl).
+display() {
+  case "$1" in
+    *[A-Z]*) printf '%s' "$1" ;;
+    *) printf '%s%s' "$(printf '%s' "${1:0:1}" | tr '[:lower:]' '[:upper:]')" "${1:1}" ;;
+  esac
+}
 
 OUT="dist" TITLE="" VERSION="$(date +%Y.%m.%d)" DRY=0 ISSONLY=0 PORTABLE=1 ISCC="" VCREDIST="" DIRS=() ONLY=()
 while [ $# -gt 0 ]; do
@@ -228,7 +238,7 @@ ISS
     if [ "$id" != "$prev" ]; then
       ptypes="$(awk -F'\t' -v p="$piece" '$1==p{print $2}' "$LIST" \
         | while read -r f; do types_for "$f"; done | tr ' ' '\n' | awk 'NF && !s[$0]++' | paste -sd' ' -)"
-      printf 'Name: "%s"; Description: "%s"; Types: %s\n' "$id" "$(q "$piece")" "@@$ptypes@@"; prev="$id"
+      printf 'Name: "%s"; Description: "%s"; Types: %s\n' "$id" "$(q "$(display "$piece")")" "@@$ptypes@@"; prev="$id"
     fi
     printf 'Name: "%s\\%s"; Description: "%s"; Types: %s\n' "$id" "$fmt" "$(fmt_title "$fmt")" "@@$(types_for "$fmt")@@"
   done < "$LIST"
@@ -243,15 +253,23 @@ ISS
           printf 'Source: "%s"; DestDir: "{autocf}\\VST3"; Components: %s\\vst3; Flags: ignoreversion\n' "$(q "$w")" "$id"
         fi ;;
       clap)
-        printf 'Source: "%s"; DestDir: "{autocf}\\CLAP"; Components: %s\\clap; Flags: ignoreversion\n' "$(q "$w")" "$id" ;;
+        if [ -d "$src" ]; then
+          printf 'Source: "%s\\*"; DestDir: "{autocf}\\CLAP\\%s"; Components: %s\\clap; Flags: ignoreversion recursesubdirs createallsubdirs\n' "$(q "$w")" "$(q "$(basename "$src")")" "$id"
+        else
+          printf 'Source: "%s"; DestDir: "{autocf}\\CLAP"; Components: %s\\clap; Flags: ignoreversion\n' "$(q "$w")" "$id"
+        fi ;;
       app)
-        printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$w")" "$(q "$piece")" "$id"
+        adir="$(q "$(display "$piece")")"
+        printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$w")" "$adir" "$id"
         for dll in "$(dirname "$src")"/*.dll; do
           [ -e "$dll" ] || continue
-          printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$(winpath "$dll")")" "$(q "$piece")" "$id"
+          printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$(winpath "$dll")")" "$adir" "$id"
         done
+        if [ -d "$(dirname "$src")/resources" ]; then
+          printf 'Source: "%s\\*"; DestDir: "{autopf}\\Enkerli\\%s\\resources"; Components: %s\\app; Flags: ignoreversion recursesubdirs createallsubdirs\n' "$(q "$(winpath "$(dirname "$src")/resources")")" "$adir" "$id"
+        fi
         crt_dlls | while IFS= read -r dll; do
-          printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$(winpath "$dll")")" "$(q "$piece")" "$id"
+          printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli\\%s"; Components: %s\\app; Flags: ignoreversion\n' "$(q "$(winpath "$dll")")" "$adir" "$id"
         done ;;
     esac
   done < "$LIST"
@@ -293,7 +311,7 @@ CODE
   while IFS="$(printf '\t')" read -r piece fmt src; do
     [ "$fmt" = app ] || continue
     id="$(ident "$piece")"
-    printf 'Name: "{autoprograms}\\MTILT Suite\\%s"; Filename: "{autopf}\\Enkerli\\%s\\%s.exe"; Components: %s\\app\n' "$(q "$piece")" "$(q "$piece")" "$(q "$piece")" "$id"
+    printf 'Name: "{autoprograms}\\MTILT Suite\\%s"; Filename: "{autopf}\\Enkerli\\%s\\%s.exe"; Components: %s\\app\n' "$(q "$(display "$piece")")" "$(q "$(display "$piece")")" "$(q "$piece")" "$id"
   done < "$LIST"
 } > "$ISS.tmp"
 # Keep in each Types: list only the types that [Types] offers.
@@ -322,9 +340,11 @@ build_portable() {
       vst3) mkdir -p "$root/VST3"; cp -a "$src" "$root/VST3/" ;;
       clap) mkdir -p "$root/CLAP"; cp -a "$src" "$root/CLAP/" ;;
       app)
-        mkdir -p "$root/Apps/$piece"; cp -a "$src" "$root/Apps/$piece/"
-        for dll in "$(dirname "$src")"/*.dll; do [ -e "$dll" ] && cp -a "$dll" "$root/Apps/$piece/"; done
-        crt_dlls | while IFS= read -r dll; do cp -a "$dll" "$root/Apps/$piece/"; done ;;
+        adir="$root/Apps/$(display "$piece")"
+        mkdir -p "$adir"; cp -a "$src" "$adir/"
+        for dll in "$(dirname "$src")"/*.dll; do [ -e "$dll" ] && cp -a "$dll" "$adir/"; done
+        if [ -d "$(dirname "$src")/resources" ]; then cp -a "$(dirname "$src")/resources" "$adir/"; fi
+        crt_dlls | while IFS= read -r dll; do cp -a "$dll" "$adir/"; done ;;
     esac
   done < "$LIST"
   # Windows wants CRLF in .cmd and .txt files.
@@ -361,14 +381,18 @@ if exist "%HERE%CLAP\" for %%P in ("%HERE%CLAP\*") do (
   echo removing %DEST%\CLAP\%%~nxP
   del /q "%DEST%\CLAP\%%~nxP" 2>nul
 )
+if exist "%HERE%CLAP\" for /d %%P in ("%HERE%CLAP\*") do (
+  echo removing %DEST%\CLAP\%%~nxP
+  rmdir /s /q "%DEST%\CLAP\%%~nxP" 2>nul
+)
 echo Done.
 pause
 CMD
   {
     printf '%s %s for Windows (x64), portable\n\n' "$TITLE" "$VERSION"
-    printf 'Holds: %s\n\n' "$(cut -f1 "$LIST" | awk '!s[$0]++' | paste -sd, - | sed 's/,/, /g')"
+    printf 'Holds: %s\n\n' "$(cut -f1 "$LIST" | awk '!s[$0]++' | while IFS= read -r p; do display "$p"; echo; done | paste -sd, - | sed 's/,/, /g')"
     printf 'Nothing here needs installing or administrator rights.\n\n'
-    printf 'Standalone apps\n  Open Apps\\<piece>\\<piece>.exe. The folder can live anywhere: a USB key,\n  Documents, the Desktop. Keep each .exe next to the files beside it.\n\n'
+    printf 'Standalone apps\n  Open the .exe in Apps\\<piece>. The folder can live anywhere: a USB key,\n  Documents, the Desktop. Keep each .exe next to the files beside it.\n\n'
     printf 'Plug-ins, three ways\n'
     printf '  1. Run "Install plug-ins for me.cmd": it copies VST3 and CLAP to\n     %%LOCALAPPDATA%%\\Programs\\Common\\VST3 and ...\\CLAP, the folders hosts\n     search for one person. "Remove plug-ins for me.cmd" takes them out.\n'
     printf '  2. Or add this folder'"'"'s VST3 and CLAP folders to your host'"'"'s plug-in\n     locations (Bitwig: Settings, Locations; REAPER: Preferences, Plug-ins).\n'
