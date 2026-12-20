@@ -8,11 +8,22 @@
 #   pkg-install flue consort        those, no questions ("vane fx" or vane-fx,
 #                                   any case; "suite" for the whole suite)
 #   pkg-install --list              list what's there and stop
-#   pkg-install --terminal flue     install without the Installer window
-#                                   (sudo installer, asks for your password;
-#                                   no Customize screen: every format goes in)
+#   pkg-install --terminal flue     install without the Installer window, for
+#                                   everyone (sudo installer, asks for your
+#                                   password; no Customize screen: every format)
+#   pkg-install --terminal --for-me flue
+#                                   the same, for you only: ~/Library/Audio/Plug-Ins
+#                                   and ~/Applications, no password
+#   pkg-install --everyone flue     with --terminal, say for everyone outright
 #   pkg-install --keep flue         keep the .pkg in ~/Library/Caches/pkg-install
 #   pkg-install --run ID flue       take that run instead of the newest
+#
+# Where: in the Installer window, the Destination Select page asks ("Install
+# for all users of this computer" or "Install for me only"). Keep to one: a
+# piece installed in both places is two copies, and a host may show the older
+# one. Uninstall MTILT Suite.command (mac-uninstall
+# --duplicates) keeps the newest. Before installing, this script says when a
+# piece you picked is already installed in the other place.
 #
 # Why no "Installer would like to access files in your Downloads folder":
 # macOS asks that whenever Installer opens a package from Downloads (or
@@ -33,11 +44,13 @@ norm() {   # "Vane FX", vane_fx, vane-fx-mac-pkg -> vane-fx ; suite -> mtilt-sui
   printf '%s' "$s"
 }
 
-LIST=0 TERMINAL=0 KEEP=0 RUN="" WANT=()
+LIST=0 TERMINAL=0 KEEP=0 RUN="" WANT=() SCOPE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --list) LIST=1 ;;
     --terminal) TERMINAL=1 ;;
+    --for-me|--user) SCOPE=home ;;
+    --everyone|--system) SCOPE=system ;;
     --keep) KEEP=1 ;;
     --run) RUN="${2:-}"; shift ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
@@ -47,6 +60,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 command -v gh >/dev/null || die "needs gh (brew install gh, then gh auth login)"
+[ -z "$SCOPE" ] || [ "$TERMINAL" = 1 ] || die "--for-me and --everyone go with --terminal (the Installer window asks where itself)"
 
 if [ -z "$RUN" ]; then
   RUN="$(gh run list -R "$REPO" -w "$WORKFLOW" -b main -s success -L 1 --json databaseId -q '.[0].databaseId')"
@@ -98,14 +112,40 @@ else
   trap 'rm -rf "$DIR"' EXIT
 fi
 
+# A piece already installed in the place this install doesn't go to would make two copies.
+other_place() {   # slug
+  local s="$1" b name nm where=""
+  [ "$s" = mtilt-suite ] && return 0
+  for b in "$HOME"/Library/Audio/Plug-Ins/{Components,VST3,CLAP}/*.{component,vst3,clap} \
+           /Library/Audio/Plug-Ins/{Components,VST3,CLAP}/*.{component,vst3,clap}; do
+    [ -d "$b" ] || continue
+    name="$(basename "$b")"; nm="$(norm "${name%.*}")"
+    [ "$nm" = "$s" ] || continue
+    case "$b" in "$HOME"/*) where="$where home" ;; *) where="$where system" ;; esac
+  done
+  case "$SCOPE:$where" in
+    home:*system*) printf '   (%s is also installed for everyone: afterwards, mac-uninstall --duplicates keeps the newest)\n' "$s" ;;
+    system:*home*) printf '   (%s is also installed for you only: afterwards, mac-uninstall --duplicates keeps the newest)\n' "$s" ;;
+    :*home*system*|:*system*home*) printf '   (%s is already installed in both places: Uninstall MTILT Suite can clean that up)\n' "$s" ;;
+    :*home*) printf '   (%s is installed for you only now: choose "Install for me only" to replace it)\n' "$s" ;;
+    :*system*) printf '   (%s is installed for everyone now: choose "Install for all users" to replace it)\n' "$s" ;;
+  esac
+  return 0
+}
+[ "$TERMINAL" = 1 ] && [ -z "$SCOPE" ] && SCOPE=system
+
 for n in "${PICK[@]}"; do
   rm -rf "$DIR/$n"
   printf '== %s: downloading\n' "$n"
   gh run download "$RUN" -R "$REPO" -n "$n-mac-pkg" -D "$DIR/$n"
   pkg="$(find "$DIR/$n" -maxdepth 1 -name '*.pkg' | head -1)"
   [ -n "$pkg" ] || die "no .pkg inside $n-mac-pkg"
-  if [ "$TERMINAL" = 1 ]; then
-    printf '== %s: installing (your password, for sudo)\n' "$(basename "$pkg")"
+  other_place "$n"
+  if [ "$TERMINAL" = 1 ] && [ "$SCOPE" = home ]; then
+    printf '== %s: installing for you only (~/Library, ~/Applications)\n' "$(basename "$pkg")"
+    installer -pkg "$pkg" -target CurrentUserHomeDirectory
+  elif [ "$TERMINAL" = 1 ]; then
+    printf '== %s: installing for everyone (your password, for sudo)\n' "$(basename "$pkg")"
     sudo installer -pkg "$pkg" -target /
   else
     printf '== %s: opening Installer; close it when done to go on\n' "$(basename "$pkg")"
@@ -113,4 +153,4 @@ for n in "${PICK[@]}"; do
   fi
 done
 [ "$KEEP" = 1 ] && printf 'Kept in %s\n' "$DIR"
-printf 'Done. Logic needs a restart to see a new or changed Audio Unit.\n'
+printf 'Done. Rescan plug-ins in your host, or restart it, to see the change.\n'

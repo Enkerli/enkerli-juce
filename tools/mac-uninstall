@@ -1,31 +1,72 @@
 #!/bin/bash
 # mac-uninstall — take the suite's pieces off this Mac, and the suite library
-# too if you want it gone. Everything goes to the Trash, never deleted: Finder's
-# Put Back brings it back until you empty the Trash. The other half of
-# mac-install and make-pkg; the "Uninstall MTILT Suite" that the installer
-# package puts in /Applications/MTILT Suite is this script.
+# too if you want it gone; and when a piece is installed twice (once for you,
+# once for everyone), keep the newest copy. Everything goes to the Trash,
+# never deleted: Finder's Put Back brings it back until you empty the Trash.
+# The other half of mac-install and make-pkg: the installer package puts it
+# in the MTILT Suite folder of Applications as "Uninstall MTILT Suite.command",
+# which opens in Terminal when double-clicked.
 #
 #   mac-uninstall                      what is installed, and ask what to remove
-#   mac-uninstall --list               what is installed, and stop
+#   mac-uninstall --list               what is installed, where, and stop
 #   mac-uninstall consort "vane fx"    those pieces, every format (AU, VST3, CLAP, app)
 #   mac-uninstall --all                every piece; the library stays
 #   mac-uninstall --library            the library and the takes (see below)
-#   mac-uninstall --everything         every piece and the library
+#   mac-uninstall --everything         every piece, the library and the uninstaller
+#   mac-uninstall --duplicates         pieces installed twice: keep the newest copy
+#   mac-uninstall --duplicates --keep home    keep the copy for you only instead
+#   mac-uninstall --duplicates --keep system  keep the copy for everyone instead
+#   mac-uninstall --gather home        every piece in one place: for you only
+#   mac-uninstall --gather system      every piece in one place: for everyone
+#   mac-uninstall --gather home vane   just those pieces
+#   mac-uninstall --strays             test builds and old names: list, and ask which go
+#   mac-uninstall --where home ...     only copies installed for you (~/Library, ~/Applications)
+#   mac-uninstall --where system ...   only copies installed for everyone (/Library, /Applications)
+#   mac-uninstall --path PATH ...      exactly that installed bundle (repeat for more)
 #   mac-uninstall --yes ...            no question before moving
 #   mac-uninstall --dry-run ...        say what would move
+#   mac-uninstall --tsv                one line per installed copy, for programs
+#
+# The two places. The installer package asks, on its "Destination Select"
+# page, whether to install for every account on this Mac or for you only:
+#   for everyone:  /Library/Audio/Plug-Ins/{Components,VST3,CLAP} and /Applications
+#   for you only:  ~/Library/Audio/Plug-Ins/{Components,VST3,CLAP} and ~/Applications
+# mac-install (plug-ins you built yourself) uses the "for you only" places.
+# Hosts load from both, so the same plug-in in both is two copies, and which
+# one a host shows can be the older. This script always looks in both.
+#
+# Duplicates: the copies of one piece in one format (Consort's VST3, say).
+# The newest is the one with the higher version; with the same version (or
+# none), the one whose program file is newest (usually the one built last). --duplicates moves every other copy to the
+# Trash, after asking; --keep home or --keep system keeps the copy in that
+# place whatever its age.
+#
+# Gathering: a piece can end up with its plug-ins in one place and its app
+# in the other (after --duplicates, or a mix of mac-install and the package).
+# --gather puts each piece's formats in the place you name: the newest copy
+# of each format is copied there (ditto, keeping its signature and dates)
+# and the copy it came from, and any older copy, go to the Trash. Copying
+# into /Library or /Applications needs an administrator's password: sudo
+# in Terminal, macOS's own password window when there is no Terminal (--gui).
+#
+# Strays: bundles of ours that are not one of the suite's pieces (KNOWN below,
+# the pieces CI builds plus ones built only on your Mac, like Frankensax):
+# test builds (a name with Test, Probe, Pilot, Debug, Demo, Example or
+# Sandbox in it), names the suite no longer ships (Consort Next), and
+# anything else of ours with a name it doesn't know (an older name, say).
+# --list names them; --strays lists them and asks which go to the Trash.
 #
 # What counts as a piece: a bundle whose id starts with com.enkerli. (read
-# from its Info.plist), in ~/Library/Audio/Plug-Ins/{Components,VST3,CLAP},
-# /Library/Audio/Plug-Ins/{Components,VST3,CLAP}, ~/Applications or
-# /Applications. Nobody else's bundle is ever listed, so none can be moved.
-# Pieces are grouped by bundle name, so "consort" takes Consort.component,
-# Consort.vst3, Consort.clap and Consort.app together.
+# from its Info.plist) in one of the places above. Nobody else's bundle is
+# ever listed, so none can be moved. Pieces are grouped by bundle name, so
+# "consort" takes Consort.component, Consort.vst3, Consort.clap and Consort.app
+# together, in both places unless --where says one.
 #
-# The installer package puts pieces in /Library and /Applications, which
-# belong to the system: Finder asks for an administrator's password to move
-# those, as it does when you drag them to the Trash yourself. The package's
-# receipts (pkgutil --pkgs | grep com.enkerli.suite) for a removed piece are
-# forgotten too, which needs the password once more, in Terminal.
+# Moving what is in /Library or /Applications needs an administrator's
+# password: Finder asks for it, as it does when you drag them to the Trash
+# yourself. The package's receipts for a removed copy are forgotten too
+# (pkgutil --pkgs | grep com.enkerli.suite for everyone's,
+# pkgutil --volume ~ --pkgs for yours); everyone's need the password once more.
 #
 # The library (docs/LIBRARY_SPEC.md §12 in mtilt-suite): removing a plugin
 # leaves it, because it is your material, not the plugin's. --library moves
@@ -37,7 +78,19 @@
 # gone everywhere. Nor the library from before the suite was MTILT
 # (Application Support/Enkerli/Library), which it names too.
 #
-# After an Audio Unit goes, macOS's AU cache is reset; restart Logic to see it.
+# After an Audio Unit goes, macOS's AU cache is reset; rescan plug-ins in
+# your host, or restart it, to see the change.
+#
+# --tsv prints, tab-separated: piece, format (AU VST3 CLAP app), place
+# (home or system), path, version, built (seconds since 1970), built (date),
+# keep (1 for the copy --duplicates keeps, 0 for one it would move), copies
+# (how many of that piece in that format), kind (piece, test, retired or
+# other); then "library<TAB>path" lines. With --gather, --tsv prints the plan
+# instead: "copy<TAB>piece<TAB>format<TAB>from<TAB>to" and
+# "trash<TAB>piece<TAB>format<TAB>path" lines.
+# --gui (for a program that asks its own questions in windows, like the
+# native app parked in mtilt-suite's backlog) is --yes without Terminal: system receipts it can't forget without a
+# password are printed as "forget-system<TAB>receipt" lines for the caller.
 #
 # For tests: MTILT_ROOT puts / under another folder (HOME stays HOME), and
 # MTILT_TRASH names a folder to move things into instead of asking Finder.
@@ -46,9 +99,10 @@ set -uo pipefail
 ROOT="${MTILT_ROOT:-}"
 ID_PREFIX="com.enkerli."
 RECEIPTS="com.enkerli.suite"
+TAB="$(printf '\t')"
 die() { printf 'mac-uninstall: %s\n' "$*" >&2; exit 1; }
 
-LIST=0 DRY=0 YES=0 ALL=0 LIB=0 NAMES=()
+LIST=0 DRY=0 YES=0 ALL=0 LIB=0 DUPES=0 TSV=0 GUI=0 UNINST=0 STRAYS=0 WHERE="" KEEP="" GATHER="" NAMES=() PATHS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --list) LIST=1 ;;
@@ -56,54 +110,170 @@ while [ $# -gt 0 ]; do
     --yes|-y) YES=1 ;;
     --all) ALL=1 ;;
     --library) LIB=1 ;;
-    --everything) ALL=1; LIB=1 ;;
+    --everything) ALL=1; LIB=1; UNINST=1 ;;
+    --duplicates) DUPES=1 ;;
+    --strays) STRAYS=1 ;;
+    --gather) [ $# -gt 1 ] || die "--gather needs home or system"; GATHER="$2"; shift ;;
+    --tsv) TSV=1 ;;
+    --gui) GUI=1; YES=1 ;;
+    --where) [ $# -gt 1 ] || die "--where needs home or system"; WHERE="$2"; shift ;;
+    --keep) [ $# -gt 1 ] || die "--keep needs home or system"; KEEP="$2"; shift ;;
+    --path) [ $# -gt 1 ] || die "--path needs a bundle"; PATHS+=("$2"); shift ;;
     -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1 (see --help)" ;;
     *) NAMES+=("$1") ;;
   esac
   shift
 done
+case "$WHERE" in ""|home|system) ;; *) die "--where takes home or system, not $WHERE" ;; esac
+case "$KEEP" in ""|home|system) ;; *) die "--keep takes home or system, not $KEEP" ;; esac
+[ -z "$KEEP" ] || [ "$DUPES" = 1 ] || die "--keep goes with --duplicates"
+case "$GATHER" in ""|home|system) ;; *) die "--gather takes home or system, not $GATHER" ;; esac
 
-# ── Finding the pieces ──────────────────────────────────────────────────────
-bundle_id() {   # path → CFBundleIdentifier, or nothing
+# ── Small helpers (bash 3.2, as on every Mac) ────────────────────────────────
+plist_value() {   # bundle key → the value, or nothing
   local plist="$1/Contents/Info.plist"
   [ -f "$plist" ] || return 0
   if [ -x /usr/libexec/PlistBuddy ]; then
-    /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null && return 0
+    /usr/libexec/PlistBuddy -c "Print :$2" "$plist" 2>/dev/null && return 0
   fi
   # An XML plist read as text (tests, and a Mac without PlistBuddy): the string after the key.
-  tr -d '\n\t' < "$plist" | sed -n 's:.*<key>CFBundleIdentifier</key> *<string>\([^<]*\)</string>.*:\1:p'
+  tr -d '\n\t' < "$plist" | sed -n "s:.*<key>$2</key> *<string>\([^<]*\)</string>.*:\1:p"
+}
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }   # GNU first: its -f means something else
+day() { date -r "$1" +%Y-%m-%d 2>/dev/null || date -d "@$1" +%Y-%m-%d 2>/dev/null || echo "?"; }
+built() {   # bundle → when its newest binary was written (seconds), else the bundle's own date
+  local b="$1" newest=0 t f
+  for f in "$b"/Contents/MacOS/*; do
+    [ -f "$f" ] || continue
+    t="$(mtime "$f")"; [ "$t" -gt "$newest" ] && newest="$t"
+  done
+  [ "$newest" -gt 0 ] || newest="$(mtime "$b")"
+  printf '%s' "$newest"
 }
 norm() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//'; }
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+place_name() {   # home|system [format] → how a person would say it
+  if [ "$1" = home ]; then
+    if [ "${2:-}" = app ]; then printf 'for you only (~/Applications)'; else printf 'for you only (~/Library)'; fi
+  else
+    if [ "${2:-}" = app ]; then printf 'for everyone (/Applications)'; else printf 'for everyone (/Library)'; fi
+  fi
+}
+version_newer() {   # a b → 0 when version a is newer than b (both set, different)
+  [ -n "$1" ] && [ "$1" != - ] && [ -n "$2" ] && [ "$2" != - ] && [ "$1" != "$2" ] || return 1
+  # Number by number (1.10 > 1.9); not sort -V, which older Macs' sort lacks.
+  awk -v a="$1" -v b="$2" 'BEGIN { n = split(a, x, /[^0-9]+/); m = split(b, y, /[^0-9]+/)
+    for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
+    exit 1 }'
+}
 
-# One line per bundle: name<TAB>format<TAB>path<TAB>id, user folders first.
-FOUND="$(mktemp)"; trap 'rm -f "$FOUND"' EXIT
+# The suite's pieces: the ones CI builds (tools/ci-builds' table; the tests
+# check the two lists agree), and the ones built only on Alex's Mac.
+KNOWN=("Consort" "Cushion" "DrawnQurve" "Flue" "GloriArp" "MIDIcurator" "PitchFold"
+       "Progression Studio" "RND Companion" "Serpe" "Suite Workspace" "TakePlayer"
+       "Twirl" "Vane" "Vane FX"
+       "Frankensax" "Frankensax FX")
+RETIRED=("Consort Next")
+kind_of() {   # bundle name → piece, retired, test or other
+  local k n; n="$(norm "$1")"
+  for k in "${KNOWN[@]}"; do [ "$(norm "$k")" = "$n" ] && { echo piece; return; }; done
+  for k in "${RETIRED[@]}"; do [ "$(norm "$k")" = "$n" ] && { echo retired; return; }; done
+  case "$n" in *test*|*probe*|*pilot*|*debug*|*demo*|*example*|*sandbox*) echo test ;; *) echo other ;; esac
+}
+kind_label() { case "$1" in test) echo "a test build" ;; retired) echo "a name the suite no longer ships" ;; other) echo "not one of the suite's pieces (an older name?)" ;; *) echo "a piece of the suite" ;; esac; }
+
+# ── Finding the pieces ──────────────────────────────────────────────────────
+# One line per bundle: name, format, place, path, id, version, built; user folders first.
+FOUND="$(mktemp)"; TABLE="$(mktemp)"; trap 'rm -f "$FOUND" "$TABLE"' EXIT
 for base in "$HOME" "$ROOT"; do
+  if [ "$base" = "$HOME" ]; then place=home; else place=system; fi
   for pair in "Library/Audio/Plug-Ins/Components:AU:component" "Library/Audio/Plug-Ins/VST3:VST3:vst3" \
               "Library/Audio/Plug-Ins/CLAP:CLAP:clap" "Applications:app:app"; do
     dir="$base/${pair%%:*}"; rest="${pair#*:}"; fmt="${rest%%:*}"; ext="${rest#*:}"
     [ -d "$dir" ] || continue
     for b in "$dir"/*."$ext"; do
       [ -d "$b" ] && [ ! -L "$b" ] || continue
-      id="$(bundle_id "$b")"
+      id="$(plist_value "$b" CFBundleIdentifier)"
       case "$id" in "$ID_PREFIX"*) ;; *) continue ;; esac
       name="$(basename "$b")"; name="${name%.*}"
-      printf '%s\t%s\t%s\t%s\n' "$name" "$fmt" "$b" "$id"
+      ver="$(plist_value "$b" CFBundleShortVersionString)"
+      [ -n "$ver" ] || ver="$(plist_value "$b" CFBundleVersion)"
+      [ -n "$ver" ] || ver="-"   # never an empty field: read would merge the tabs around it
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$fmt" "$place" "$b" "$id" "$ver" "$(built "$b")"
     done
   done
 done > "$FOUND"
 
-PIECES="$(cut -f1 "$FOUND" | awk '!seen[tolower($0)]++')"
+# The table: the same lines plus keep (1 for the copy that stays) and copies.
+# The copy that stays: the one in the --keep place if there is one, else the newest.
+while IFS="$TAB" read -r name fmt place path id ver when; do
+  best="" bestver="" bestwhen=0 bestplace="" n=0
+  while IFS="$TAB" read -r n2 f2 p2 path2 i2 v2 w2; do
+    [ "$(lower "$n2")" = "$(lower "$name")" ] && [ "$f2" = "$fmt" ] || continue
+    n=$((n + 1))
+    if [ -z "$best" ]; then better=1
+    elif [ -n "$KEEP" ] && [ "$p2" = "$KEEP" ] && [ "$bestplace" != "$KEEP" ]; then better=1
+    elif [ -n "$KEEP" ] && [ "$bestplace" = "$KEEP" ] && [ "$p2" != "$KEEP" ]; then better=0
+    elif version_newer "$v2" "$bestver"; then better=1
+    elif version_newer "$bestver" "$v2"; then better=0
+    elif [ "$w2" -gt "$bestwhen" ]; then better=1
+    else better=0; fi
+    if [ "$better" = 1 ]; then best="$path2" bestver="$v2" bestwhen="$w2" bestplace="$p2"; fi
+  done < "$FOUND"
+  keep=0; [ "$path" = "$best" ] && keep=1
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$fmt" "$place" "$path" "$id" "$ver" "$when" "$keep" "$n" "$(kind_of "$name")"
+done < "$FOUND" > "$TABLE"
+
+PIECES="$(cut -f1 "$TABLE" | awk '!seen[tolower($0)]++')"
+HAS_DUPES=0; awk -F'\t' '$9>1{f=1} END{exit !f}' "$TABLE" && HAS_DUPES=1
+HAS_STRAYS=0; awk -F'\t' '$10!="piece"{f=1} END{exit !f}' "$TABLE" && HAS_STRAYS=1
+# Pieces with copies in both places but not every format in both: split, --gather tidies them.
+SPLIT="$(awk -F'\t' '{k=tolower($1); pl[k]=pl[k] " " $3; if (!(k in nm)) nm[k]=$1}
+  END { for (k in nm) if (pl[k] ~ /home/ && pl[k] ~ /system/) print nm[k] }' "$TABLE" | sort -f)"
+
 show() {
-  if [ ! -s "$FOUND" ]; then
+  if [ ! -s "$TABLE" ]; then
     printf 'None of the suite'"'"'s plug-ins or apps are installed here.\n'
     return
   fi
   printf 'Installed pieces of the suite:\n'
   while IFS= read -r p; do
-    formats="$(awk -F'\t' -v p="$p" 'tolower($1)==tolower(p){print $2}' "$FOUND" | paste -sd, - | sed 's/,/, /g')"
-    printf '  %-22s %s\n' "$p" "$formats"
+    for pl in home system; do
+      formats="$(awk -F'\t' -v p="$p" -v pl="$pl" 'tolower($1)==tolower(p) && $3==pl {print $2 ($6!="-" ? " " $6 : "")}' "$TABLE" | paste -sd, - | sed 's/,/, /g')"
+      [ -n "$formats" ] || continue
+      if [ "$pl" = home ]; then where="for you only"; else where="for everyone"; fi
+      printf '  %-22s %-13s %s\n' "$p" "$where" "$formats"
+    done
   done <<< "$PIECES"
+  printf '  ("for you only": ~/Library and ~/Applications; "for everyone": /Library and /Applications)\n'
+  if [ "$HAS_DUPES" = 1 ]; then
+    printf '\nInstalled twice (mac-uninstall --duplicates keeps the newest copy):\n'
+    awk -F'\t' '$9>1 && $8==1 {print $1 "\t" $2}' "$TABLE" | while IFS="$TAB" read -r p f; do
+      printf '  %s %s\n' "$p" "$f"
+    done
+  fi
+  if [ -n "$SPLIT" ]; then
+    printf '\nIn both places (mac-uninstall --gather home or --gather system puts each in one):\n'
+    printf '%s\n' "$SPLIT" | sed 's/^/  /'
+  fi
+  if [ "$HAS_STRAYS" = 1 ]; then
+    printf '\nNot pieces of the suite (mac-uninstall --strays offers to move them to the Trash):\n'
+    show_strays
+  fi
+}
+show_strays() {
+  awk -F'\t' '$10!="piece" {print $1 "\t" $10}' "$TABLE" | awk '!s[tolower($0)]++' | while IFS="$TAB" read -r p k; do
+    printf '  %-22s %s\n' "$p" "$(kind_label "$k")"
+  done
+}
+
+show_dupes() {   # the copies of each duplicated piece, which stays and which goes
+  awk -F'\t' '$9>1' "$TABLE" | sort -t "$TAB" -k1,1f -k2,2 -k8,8r | while IFS="$TAB" read -r name fmt place path id ver when keep n kind; do
+    v="$ver"; [ "$v" = - ] && v="no version"
+    if [ "$keep" = 1 ]; then mark="keep"; else mark="move"; fi
+    printf '  %-4s %-18s %-5s %-30s %-12s dated %s\n' "$mark" "$name" "$fmt" "$(place_name "$place" "$fmt")" "$v" "$(day "$when")"
+  done
 }
 
 # ── The library's places (as SuiteLibrary.hpp finds them on a Mac) ───────────
@@ -122,20 +292,54 @@ library_paths() {
   [ -f "$pointer" ] && printf '%s\n' "$pointer"
   return 0
 }
+# The uninstaller's own folder, in either place (--everything only).
+uninstaller_paths() {
+  local d
+  for d in "$HOME/Applications/MTILT Suite" "$ROOT/Applications/MTILT Suite"; do
+    [ -d "$d" ] && printf '%s\n' "$d"
+  done
+  return 0
+}
+
+# ── Listing ──────────────────────────────────────────────────────────────────
+if [ "$TSV" = 1 ] && [ -z "$GATHER" ]; then
+  while IFS="$TAB" read -r name fmt place path id ver when keep n kind; do
+    [ "$ver" = - ] && ver=""
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$fmt" "$place" "$path" "$ver" "$when" "$(day "$when")" "$keep" "$n" "$kind"
+  done < "$TABLE"
+  library_paths | sed 's/^/library\t/'
+  exit 0
+fi
+if [ "$LIST" = 1 ]; then
+  show
+  lib="$(library_paths)"
+  if [ -n "$lib" ]; then printf '\nThe library (mac-uninstall --library):\n'; sed 's/^/  /' <<< "$lib"; fi
+  exit 0
+fi
 
 # ── Moving to the Trash ──────────────────────────────────────────────────────
-# Finder, so Put Back works and Finder asks for the password a system folder needs.
-to_trash() {
-  local p="$1"
-  if [ "$DRY" = 1 ]; then printf '  would move %s\n' "$p"; return 0; fi
+# Finder, so Put Back works and Finder asks for the password a system folder
+# needs: all at once, so that is one question, not one per bundle.
+trash_all() {   # paths...
+  local p dest i
+  [ $# -gt 0 ] || return 0
+  if [ "$DRY" = 1 ]; then for p in "$@"; do printf '  would move %s\n' "$p"; done; return 0; fi
   if [ -n "${MTILT_TRASH:-}" ]; then
-    mkdir -p "$MTILT_TRASH" && mv "$p" "$MTILT_TRASH/" && { printf '  in the Trash: %s\n' "$p"; return 0; }
+    mkdir -p "$MTILT_TRASH"
+    for p in "$@"; do
+      dest="$MTILT_TRASH/$(basename "$p")"; i=2
+      while [ -e "$dest" ]; do dest="$MTILT_TRASH/$(basename "$p") $i"; i=$((i + 1)); done   # as Finder does
+      mv "$p" "$dest" 2>/dev/null || true
+    done
   elif command -v osascript >/dev/null; then
-    osascript -e 'on run {p}' -e 'tell application "Finder" to delete (POSIX file p as alias)' -e 'end run' "$p" >/dev/null \
-      && { printf '  in the Trash: %s\n' "$p"; return 0; }
+    osascript -e 'on run argv' -e 'set l to {}' \
+              -e 'repeat with p in argv' -e 'set end of l to ((POSIX file (contents of p)) as alias)' -e 'end repeat' \
+              -e 'tell application "Finder" to delete l' -e 'end run' "$@" >/dev/null 2>&1 || true
   fi
-  printf '  left: %s (drag it to the Trash in Finder)\n' "$p"
-  return 1
+  for p in "$@"; do
+    if [ -e "$p" ]; then printf '  left: %s (drag it to the Trash in Finder)\n' "$p"
+    else printf '  in the Trash: %s\n' "$p"; fi
+  done
 }
 
 ask() {   # question → 0 when the answer is yes
@@ -145,75 +349,254 @@ ask() {   # question → 0 when the answer is yes
   [ "$a" = yes ] || [ "$a" = y ]
 }
 
-# ── What to remove ───────────────────────────────────────────────────────────
-if [ "$LIST" = 1 ]; then
-  show
-  lib="$(library_paths)"
-  if [ -n "$lib" ]; then printf '\nThe library (mac-uninstall --library):\n'; sed 's/^/  /' <<< "$lib"; fi
-  exit 0
+# ── Gathering each piece in one place ────────────────────────────────────────
+as_admin() {   # command... : as root, by sudo in Terminal, or by macOS's password window
+  if [ "$(id -u)" = 0 ] || [ -n "$ROOT" ]; then "$@"
+  elif [ "$GUI" = 0 ] && [ -t 0 ]; then sudo "$@"
+  else
+    osascript -e 'on run argv' -e 'set c to ""' \
+              -e 'repeat with a in argv' -e 'set c to c & quoted form of (contents of a) & " "' -e 'end repeat' \
+              -e 'do shell script c with prompt "Uninstall MTILT Suite needs your password to put pieces in the folders for everyone." with administrator privileges' \
+              -e 'end run' "$@" >/dev/null
+  fi
+}
+copy_bundle() {   # from to (ditto keeps a bundle's signature, modes and dates, and makes the folders)
+  if command -v ditto >/dev/null; then ditto "$1" "$2"; else mkdir -p "$(dirname "$2")" && cp -Rp "$1" "$2"; fi
+}
+target_dir() {   # place format → the folder that format goes to in that place
+  local base="$HOME"; [ "$1" = system ] && base="$ROOT"
+  case "$2" in
+    AU) printf '%s/Library/Audio/Plug-Ins/Components' "$base" ;;
+    VST3) printf '%s/Library/Audio/Plug-Ins/VST3' "$base" ;;
+    CLAP) printf '%s/Library/Audio/Plug-Ins/CLAP' "$base" ;;
+    *) printf '%s/Applications' "$base" ;;
+  esac
+}
+if [ -n "$GATHER" ]; then
+  # The plan, per piece and format: the newest copy stays if it is already in
+  # the place, else it is copied there; everything else of it goes to the Trash.
+  REPLACE=() COPIES=() SOURCES=()   # lines: name, format, place, path (COPIES: name, format, from, to)
+  wanted() { local w; [ ${#NAMES[@]} -eq 0 ] && return 0; for w in "${NAMES[@]}"; do [ "$(norm "$w")" = "$(norm "$1")" ] && return 0; done; return 1; }
+  for w in ${NAMES[@]+"${NAMES[@]}"}; do
+    hit=0
+    while IFS= read -r p; do [ "$(norm "$p")" = "$(norm "$w")" ] && hit=1; done < <(cut -f1 "$TABLE")
+    [ "$hit" = 1 ] || die "no installed piece is called $w (mac-uninstall --list shows them)"
+  done
+  while IFS="$TAB" read -r name fmt place path id ver when keep n kind; do
+    wanted "$name" || continue
+    [ "$keep" = 1 ] || continue
+    if [ "$place" = "$GATHER" ]; then
+      # Already in the place: only its older copies elsewhere go.
+      while IFS="$TAB" read -r n2 f2 p2 path2 rest; do
+        [ "$(lower "$n2")" = "$(lower "$name")" ] && [ "$f2" = "$fmt" ] && [ "$path2" != "$path" ] && SOURCES+=("$n2$TAB$f2$TAB$p2$TAB$path2")
+      done < "$TABLE"
+    else
+      to="$(target_dir "$GATHER" "$fmt")/$(basename "$path")"
+      while IFS="$TAB" read -r n2 f2 p2 path2 rest; do
+        [ "$(lower "$n2")" = "$(lower "$name")" ] && [ "$f2" = "$fmt" ] && [ "$path2" != "$path" ] || continue
+        if [ "$p2" = "$GATHER" ]; then REPLACE+=("$n2$TAB$f2$TAB$p2$TAB$path2"); else SOURCES+=("$n2$TAB$f2$TAB$p2$TAB$path2"); fi
+      done < "$TABLE"
+      COPIES+=("$name$TAB$fmt$TAB$path$TAB$to")
+      SOURCES+=("$name$TAB$fmt$TAB$place$TAB$path")
+    fi
+  done < "$TABLE"
+  if [ "$TSV" = 1 ]; then
+    for c in ${COPIES[@]+"${COPIES[@]}"}; do printf 'copy\t%s\n' "$c"; done
+    for b in ${REPLACE[@]+"${REPLACE[@]}"} ${SOURCES[@]+"${SOURCES[@]}"}; do
+      IFS="$TAB" read -r name fmt place path <<< "$b"; printf 'trash\t%s\t%s\t%s\n' "$name" "$fmt" "$path"
+    done
+    exit 0
+  fi
+  if [ ${#COPIES[@]} -eq 0 ] && [ ${#SOURCES[@]} -eq 0 ]; then
+    printf 'Nothing to gather: every piece%s is already %s.\n' "${NAMES[0]:+ you named}" "$(place_name "$GATHER")"; exit 0
+  fi
+  printf 'Gathering %s:\n' "$(place_name "$GATHER")"
+  for c in ${COPIES[@]+"${COPIES[@]}"}; do
+    IFS="$TAB" read -r name fmt from to <<< "$c"; printf '  copy  %-18s %-5s from %s\n' "$name" "$fmt" "$(dirname "$from")"
+  done
+  for b in ${REPLACE[@]+"${REPLACE[@]}"} ${SOURCES[@]+"${SOURCES[@]}"}; do
+    IFS="$TAB" read -r name fmt place path <<< "$b"; printf '  trash %s\n' "$path"
+  done
+  printf 'Each copy is made before the one it came from goes; nothing is deleted.\n'
+  [ "$GATHER" = system ] && [ ${#COPIES[@]} -gt 0 ] && printf 'Copying into /Library and /Applications needs your password.\n'
+  ask "Put Back in the Trash brings back what goes." || { printf 'Nothing moved.\n'; exit 0; }
+  # Older copies in the place first, so the newest can take their name.
+  RP=(); for b in ${REPLACE[@]+"${REPLACE[@]}"}; do RP+=("${b##*"$TAB"}"); done
+  trash_all ${RP[@]+"${RP[@]}"}
+  DONE_SRC=()
+  for c in ${COPIES[@]+"${COPIES[@]}"}; do
+    IFS="$TAB" read -r name fmt from to <<< "$c"
+    if [ "$DRY" = 1 ]; then printf '  would copy %s to %s\n' "$from" "$to"; DONE_SRC+=("$from"); continue; fi
+    if [ -e "$to" ]; then printf '  left: %s (%s is still there)\n' "$from" "$to"; continue; fi
+    if [ "$GATHER" = system ]; then
+      if command -v ditto >/dev/null; then as_admin ditto "$from" "$to"
+      else as_admin mkdir -p "$(dirname "$to")" && as_admin cp -Rp "$from" "$to"; fi
+    else
+      copy_bundle "$from" "$to"
+    fi
+    if [ -e "$to" ]; then printf '  copied: %s\n' "$to"; DONE_SRC+=("$from"); else printf '  left: %s (the copy failed)\n' "$from"; fi
+  done
+  # Then what the copies came from, and older copies elsewhere; never a source whose copy failed.
+  GO=()
+  for b in ${SOURCES[@]+"${SOURCES[@]}"}; do
+    p="${b##*"$TAB"}"; ok=1
+    for c in ${COPIES[@]+"${COPIES[@]}"}; do
+      IFS="$TAB" read -r cn cf cfrom cto <<< "$c"
+      if [ "$cfrom" = "$p" ]; then ok=0; for d in ${DONE_SRC[@]+"${DONE_SRC[@]}"}; do [ "$d" = "$p" ] && ok=1; done; fi
+    done
+    [ "$ok" = 1 ] && GO+=("$p")
+  done
+  trash_all ${GO[@]+"${GO[@]}"}
+  BUNDLES=(${REPLACE[@]+"${REPLACE[@]}"} ${SOURCES[@]+"${SOURCES[@]}"})
+  LIBRARY=() GATHERED=1
 fi
 
-if [ "$ALL" = 0 ] && [ "$LIB" = 0 ] && [ ${#NAMES[@]} -eq 0 ]; then
+# ── What to remove ───────────────────────────────────────────────────────────
+GATHERED="${GATHERED:-0}"
+if [ "$GATHERED" = 0 ] && [ "$ALL" = 0 ] && [ "$LIB" = 0 ] && [ "$DUPES" = 0 ] && [ "$STRAYS" = 0 ] && [ ${#NAMES[@]} -eq 0 ] && [ ${#PATHS[@]} -eq 0 ]; then
   show
-  [ -s "$FOUND" ] || [ -n "$(library_paths)" ] || exit 0
+  [ -s "$TABLE" ] || [ -n "$(library_paths)" ] || exit 0
   printf '\nType the names of the pieces to remove (several, separated by commas),\n'
-  printf '"all" for every piece, "library" for the library and takes, or nothing to stop: '
+  printf '"all" for every piece, "library" for the library and takes,'
+  [ "$HAS_DUPES" = 1 ] && printf ' "duplicates" to keep only the newest copy of each,'
+  [ "$HAS_STRAYS" = 1 ] && printf ' "strays" for test builds and old names,'
+  [ -n "$SPLIT" ] && printf '\n"gather for me" or "gather for everyone" to put each piece in one place,'
+  printf '\nor nothing to stop. Add "for me" or "for everyone" to take only that place'"'"'s copies: '
   read -r line || exit 0
   [ -n "$line" ] || exit 0
+  case "$(lower "$line")" in
+    *gather*for\ everyone*) exec "$0" --gather system ;;
+    *gather*for\ me*) exec "$0" --gather home ;;
+  esac
+  case "$(lower "$line")" in
+    *"for everyone"*) WHERE=system; line="$(printf '%s' "$line" | sed 's/[Ff][Oo][Rr] [Ee][Vv][Ee][Rr][Yy][Oo][Nn][Ee]//')" ;;
+    *"for me"*) WHERE=home; line="$(printf '%s' "$line" | sed 's/[Ff][Oo][Rr] [Mm][Ee]//')" ;;
+  esac
   IFS=',' read -ra picks <<< "$line"
   for x in "${picks[@]}"; do
     x="$(printf '%s' "$x" | sed 's/^ *//;s/ *$//')"
     case "$(norm "$x")" in
-      all) ALL=1 ;; library) LIB=1 ;; everything) ALL=1; LIB=1 ;; "") ;;
+      all) ALL=1 ;; library) LIB=1 ;; everything) ALL=1; LIB=1; UNINST=1 ;; duplicates|duplicate) DUPES=1 ;; strays|stray) STRAYS=1 ;; "") ;;
       *) NAMES+=("$x") ;;
     esac
   done
 fi
 
-GOING=()
+in_place() { [ -z "$WHERE" ] || [ "$1" = "$WHERE" ]; }
+if [ "$GATHERED" = 0 ]; then
+BUNDLES=()   # lines: name<TAB>format<TAB>place<TAB>path
+add_bundle() { BUNDLES+=("$1$TAB$2$TAB$3$TAB$4"); }
+already() { local b; for b in ${BUNDLES[@]+"${BUNDLES[@]}"}; do [ "${b##*"$TAB"}" = "$1" ] && return 0; done; return 1; }
+
 if [ "$ALL" = 1 ]; then
-  while IFS= read -r p; do [ -n "$p" ] && GOING+=("$p"); done <<< "$PIECES"
+  while IFS="$TAB" read -r name fmt place path rest; do
+    in_place "$place" && add_bundle "$name" "$fmt" "$place" "$path"
+  done < "$TABLE"
 else
   for want in ${NAMES[@]+"${NAMES[@]}"}; do
-    hit=""
-    while IFS= read -r p; do [ "$(norm "$p")" = "$(norm "$want")" ] && hit="$p"; done <<< "$PIECES"
-    [ -n "$hit" ] || die "no installed piece is called $want (mac-uninstall --list shows them)"
-    GOING+=("$hit")
+    hit=0
+    while IFS="$TAB" read -r name fmt place path rest; do
+      [ "$(norm "$name")" = "$(norm "$want")" ] || continue
+      hit=1
+      in_place "$place" && ! already "$path" && add_bundle "$name" "$fmt" "$place" "$path"
+    done < "$TABLE"
+    [ "$hit" = 1 ] || die "no installed piece is called $want (mac-uninstall --list shows them)"
   done
 fi
-
-BUNDLES=()
-for p in ${GOING[@]+"${GOING[@]}"}; do
-  while IFS= read -r b; do BUNDLES+=("$b"); done < <(awk -F'\t' -v p="$p" 'tolower($1)==tolower(p){print $3}' "$FOUND")
+for want in ${PATHS[@]+"${PATHS[@]}"}; do
+  want="${want%/}"; hit=0
+  while IFS="$TAB" read -r name fmt place path rest; do
+    [ "$path" = "$want" ] || continue
+    hit=1; already "$path" || add_bundle "$name" "$fmt" "$place" "$path"
+  done < "$TABLE"
+  [ "$hit" = 1 ] || die "$want is not an installed piece of the suite (mac-uninstall --list shows them)"
 done
+if [ "$DUPES" = 1 ]; then
+  if [ "$HAS_DUPES" = 0 ]; then
+    printf 'No piece is installed twice: nothing to clean up.\n'
+  else
+    printf 'Installed twice; the newest copy of each stays%s:\n' "${KEEP:+ (or the one $(place_name "$KEEP"))}"
+    show_dupes
+    while IFS="$TAB" read -r name fmt place path id ver when keep n kind; do
+      [ "$n" -gt 1 ] && [ "$keep" = 0 ] && ! already "$path" && add_bundle "$name" "$fmt" "$place" "$path"
+    done < "$TABLE"
+  fi
+fi
+
+if [ "$STRAYS" = 1 ]; then
+  if [ "$HAS_STRAYS" = 0 ]; then printf 'Every bundle of ours here is one of the suite'"'"'s pieces.\n'
+  else
+    printf 'Not pieces of the suite:\n'; show_strays
+    picks=""
+    if [ "$YES" = 0 ] && [ "$DRY" = 0 ] && [ ${#NAMES[@]} -eq 0 ]; then
+      printf 'Type the names to move to the Trash (separated by commas), "all", "tests" for the test builds, or nothing to stop: '
+      read -r picks || picks=""
+      [ -n "$picks" ] || { printf 'Nothing moved.\n'; exit 0; }
+    fi
+    while IFS="$TAB" read -r name fmt place path id ver when keep n kind; do
+      [ "$kind" != piece ] && in_place "$place" || continue
+      take=0
+      case "$(norm "$picks")" in ""|all) take=1 ;; tests|test) [ "$kind" = test ] && take=1 ;; esac
+      IFS=',' read -ra pp <<< "$picks"
+      for x in ${pp[@]+"${pp[@]}"}; do [ "$(norm "$x")" = "$(norm "$name")" ] && take=1; done
+      [ "$take" = 1 ] && ! already "$path" && add_bundle "$name" "$fmt" "$place" "$path"
+    done < "$TABLE"
+    [ -n "$picks" ] && YES=1   # they just named what goes
+  fi
+fi
+
 LIBRARY=()
 if [ "$LIB" = 1 ]; then while IFS= read -r l; do [ -n "$l" ] && LIBRARY+=("$l"); done < <(library_paths); fi
+if [ "$UNINST" = 1 ]; then while IFS= read -r l; do [ -n "$l" ] && LIBRARY+=("$l"); done < <(uninstaller_paths); fi
 
 if [ ${#BUNDLES[@]} -eq 0 ] && [ ${#LIBRARY[@]} -eq 0 ]; then
-  printf 'Nothing to remove.\n'; exit 0
+  if [ -n "$WHERE" ]; then printf 'Nothing to remove %s.\n' "$(place_name "$WHERE")"; else printf 'Nothing to remove.\n'; fi
+  exit 0
 fi
 printf 'These go to the Trash:\n'
-for b in ${BUNDLES[@]+"${BUNDLES[@]}"} ${LIBRARY[@]+"${LIBRARY[@]}"}; do printf '  %s\n' "$b"; done
-if [ ${#LIBRARY[@]} -eq 0 ] && [ ${#BUNDLES[@]} -gt 0 ]; then
+for b in ${BUNDLES[@]+"${BUNDLES[@]}"}; do printf '  %s\n' "${b##*"$TAB"}"; done
+for l in ${LIBRARY[@]+"${LIBRARY[@]}"}; do printf '  %s\n' "$l"; done
+if [ "$LIB" = 0 ] && [ ${#BUNDLES[@]} -gt 0 ]; then
   printf 'The library stays (your takes, styles and choices): mac-uninstall --library removes it.\n'
 fi
 ask "Nothing is deleted: Put Back in the Trash brings it back." || { printf 'Nothing moved.\n'; exit 0; }
 
-failed=0 au=0
+GOING=()
+for b in ${BUNDLES[@]+"${BUNDLES[@]}"}; do GOING+=("${b##*"$TAB"}"); done
+trash_all ${GOING[@]+"${GOING[@]}"} ${LIBRARY[@]+"${LIBRARY[@]}"}
+fi   # GATHERED=0
+GOING=()
+for b in ${BUNDLES[@]+"${BUNDLES[@]}"}; do GOING+=("${b##*"$TAB"}"); done
+failed=0 au=0 HOME_RCPT=() SYS_RCPT=()
+if [ "$DRY" = 0 ]; then for p in ${GOING[@]+"${GOING[@]}"} ${LIBRARY[@]+"${LIBRARY[@]}"}; do [ -e "$p" ] && failed=1; done; fi
 for b in ${BUNDLES[@]+"${BUNDLES[@]}"}; do
-  to_trash "$b" || failed=1
-  case "$b" in *.component) au=1 ;; esac
+  IFS="$TAB" read -r name fmt place path <<< "$b"
+  [ "$DRY" = 1 ] || [ ! -e "$path" ] || continue
+  case "$fmt" in AU) f=au; au=1 ;; VST3) f=vst3 ;; CLAP) f=clap ;; *) f=app ;; esac
+  if [ "$place" = home ]; then HOME_RCPT+=("$RECEIPTS.$(norm "$name").$f"); else SYS_RCPT+=("$RECEIPTS.$(norm "$name").$f"); fi
 done
-for l in ${LIBRARY[@]+"${LIBRARY[@]}"}; do to_trash "$l" || failed=1; done
+if [ "$UNINST" = 1 ]; then SYS_RCPT+=("$RECEIPTS.library"); HOME_RCPT+=("$RECEIPTS.library"); fi
 
-# The installer package's receipts for the pieces removed, so it doesn't think they are still there.
-if [ ${#GOING[@]} -gt 0 ] && command -v pkgutil >/dev/null && [ -z "$ROOT" ]; then
+# The installer package's receipts for the copies removed, so it doesn't think they are still there.
+# (The lists are read whole first: grep -q stopping early would fail the pipe, with pipefail.)
+if command -v pkgutil >/dev/null && [ -z "$ROOT" ]; then
+  mine="$(pkgutil --volume "$HOME" --pkgs 2>/dev/null || true)"
+  theirs="$(pkgutil --pkgs 2>/dev/null || true)"
+  for r in ${HOME_RCPT[@]+"${HOME_RCPT[@]}"}; do
+    grep -qxF "$r" <<< "$mine" || continue
+    if [ "$DRY" = 1 ]; then printf '  would forget the receipt %s (yours)\n' "$r"
+    else pkgutil --volume "$HOME" --forget "$r" >/dev/null || failed=1; fi
+  done
   forget=()
-  for p in "${GOING[@]}"; do
-    while IFS= read -r r; do [ -n "$r" ] && forget+=("$r"); done < <(pkgutil --pkgs 2>/dev/null | grep "^$RECEIPTS\.$(norm "$p")\.")
+  for r in ${SYS_RCPT[@]+"${SYS_RCPT[@]}"}; do
+    if grep -qxF "$r" <<< "$theirs"; then forget+=("$r"); fi
   done
   if [ ${#forget[@]} -gt 0 ]; then
     if [ "$DRY" = 1 ]; then printf '  would forget the receipts %s\n' "${forget[*]}"
+    elif [ "$(id -u)" = 0 ]; then
+      for r in "${forget[@]}"; do pkgutil --forget "$r" >/dev/null || failed=1; done
+    elif [ "$GUI" = 1 ]; then
+      for r in "${forget[@]}"; do printf 'forget-system\t%s\n' "$r"; done
     else
       printf 'Forgetting the installer'"'"'s receipts (%s); Terminal may ask for your password.\n' "${forget[*]}"
       for r in "${forget[@]}"; do sudo pkgutil --forget "$r" >/dev/null || failed=1; done
@@ -223,8 +606,9 @@ fi
 
 if [ "$au" = 1 ] && [ "$DRY" = 0 ]; then
   killall -9 AudioComponentRegistrar 2>/dev/null || true
-  printf 'Audio Unit cache reset: restart Logic (or rescan in your host).\n'
+  printf 'Audio Unit cache reset.\n'
 fi
+[ "$DRY" = 1 ] || [ ${#BUNDLES[@]} -eq 0 ] || printf 'Rescan plug-ins in your host (or restart it) to see the change.\n'
 if [ "$LIB" = 1 ]; then
   ICLOUD="$HOME/Library/Mobile Documents/iCloud~com~enkerli~mtilt"
   [ -d "$ICLOUD" ] && printf 'Left: %s, the iCloud copy, which an iPad may still use. Remove it in Finder to have the library gone everywhere.\n' "$ICLOUD"

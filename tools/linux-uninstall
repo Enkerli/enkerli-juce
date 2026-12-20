@@ -1,0 +1,254 @@
+#!/bin/bash
+# linux-uninstall — see which of the suite's plug-ins and apps are installed
+# on this Linux computer, in every place they can be, take out the ones you
+# name, and when a piece is installed more than once keep the newest copy.
+# The Linux half of mac-uninstall. The tarball carries it as uninstall.sh.
+#
+#   linux-uninstall                    what is installed, and ask what to remove
+#   linux-uninstall --gui              the same in windows (zenity)
+#   linux-uninstall --list             what is installed, where, and stop
+#   linux-uninstall flue "vane fx"     those pieces, every format, every place
+#   linux-uninstall --all              every piece
+#   linux-uninstall --duplicates       pieces installed more than once: keep the newest
+#   linux-uninstall --where home ...   only what is installed for you
+#   linux-uninstall --where local ...  only what is installed for everyone in /usr/local
+#   linux-uninstall --yes ...          no question before removing
+#   linux-uninstall --dry-run ...      say what would go
+#
+# The places:
+#   for you        ~/.lv2  ~/.vst3  ~/.clap, apps in ~/.local/lib/enkerli
+#                  (install.sh, linux-install)
+#   for everyone   /usr/local/lib/{lv2,vst3,clap,enkerli}  (sudo install.sh --system)
+#   with apt       /usr/lib/{lv2,vst3,clap,enkerli}  (the .deb packages)
+# Hosts load from all of them, so a piece in two is two copies, and which one
+# a host shows can be the older. Duplicates are the copies of one piece in
+# one format; the newest is the one whose files are newest (usually the
+# one built last: install.sh and apt keep the build's dates).
+#
+# What is yours goes to the Trash when the desktop has one (gio trash), so it
+# can be put back; what is in /usr/local is removed with sudo (it asks); what
+# apt installed is apt's to remove, so this says the command instead
+# (sudo apt remove enkerli-…). A piece counts as the suite's when its files
+# name Enkerli (plug-ins) or it sits in an enkerli folder (apps); the list is
+# shown before anything goes. The suite library (~/.local/share/MTILT) is
+# never touched.
+#
+# For tests: MTILT_ROOT puts /usr under another folder, MTILT_TRASH names a
+# folder to move things into instead of the Trash, and MTILT_NO_DPKG=1 skips
+# asking dpkg who owns a file.
+set -uo pipefail
+
+ROOT="${MTILT_ROOT:-}"
+TAB="$(printf '\t')"
+ORIG=("$@")
+die() { printf 'linux-uninstall: %s\n' "$*" >&2; exit 1; }
+
+LIST=0 DRY=0 YES=0 ALL=0 DUPES=0 GUI=0 WHERE="" NAMES=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list) LIST=1 ;;
+    --dry-run) DRY=1 ;;
+    --yes|-y) YES=1 ;;
+    --all) ALL=1 ;;
+    --duplicates) DUPES=1 ;;
+    --gui) GUI=1 ;;
+    --where) [ $# -gt 1 ] || die "--where needs home or local"; WHERE="$2"; shift ;;
+    -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $1 (see --help)" ;;
+    *) NAMES+=("$1") ;;
+  esac
+  shift
+done
+case "$WHERE" in ""|home|local) ;; system) WHERE=local ;; *) die "--where takes home or local, not $WHERE" ;; esac
+
+norm() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//'; }
+place_name() { case "$1" in home) echo "for you" ;; local) echo "for everyone (/usr/local)" ;; package) echo "with apt (/usr/lib)" ;; esac; }
+day() { date -d "@$1" +%Y-%m-%d 2>/dev/null || date -r "$1" +%Y-%m-%d 2>/dev/null || echo "?"; }
+built() { local t; t="$(find "$1" -type f -printf '%T@\n' 2>/dev/null | sort -n | tail -1 | cut -d. -f1)"; printf '%s' "${t:-0}"; }
+ours() {   # format path
+  case "$1" in
+    app) return 0 ;;
+    clap) grep -qai enkerli "$2" ;;
+    *) grep -rqai enkerli "$2" 2>/dev/null ;;
+  esac
+}
+owner() {   # path → the apt package it came from, or -
+  local p="-"
+  if [ "${MTILT_NO_DPKG:-0}" != 1 ] && command -v dpkg >/dev/null; then
+    p="$(dpkg -S "$1" 2>/dev/null | head -1 | cut -d: -f1)"; [ -n "$p" ] || p="-"
+  fi
+  printf '%s' "$p"
+}
+
+# ── Finding the pieces ──────────────────────────────────────────────────────
+# One line per copy: name, format, place, path, built, package.
+FOUND="$(mktemp)"; TABLE="$(mktemp)"; trap 'rm -f "$FOUND" "$TABLE"' EXIT
+scan_place() {   # place lv2dir vst3dir clapdir appsdir
+  local place="$1" b name f s exe
+  for f in lv2 vst3 clap; do
+    case $f in lv2) dir="$2" ;; vst3) dir="$3" ;; clap) dir="$4" ;; esac
+    [ -d "$dir" ] || continue
+    for b in "$dir"/*."$f"; do
+      [ -e "$b" ] && [ ! -L "$b" ] || continue
+      ours "$f" "$b" || continue
+      name="$(basename "$b")"; name="${name%.*}"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$f" "$place" "$b" "$(built "$b")" "$([ "$place" = package ] && owner "$b" || echo -)"
+    done
+  done
+  [ -d "$5" ] || return 0
+  for b in "$5"/*/; do
+    b="${b%/}"; [ -d "$b" ] || continue
+    s="$(basename "$b")"; name="$s"
+    for exe in "$b"/*; do   # the program named like the folder, in its own capitals ("Vane FX")
+      [ -f "$exe" ] && [ -x "$exe" ] && [ "$(norm "$(basename "$exe")")" = "$s" ] && name="$(basename "$exe")"
+    done
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" app "$place" "$b" "$(built "$b")" "$([ "$place" = package ] && owner "$b" || echo -)"
+  done
+}
+{
+  scan_place home "$HOME/.lv2" "$HOME/.vst3" "$HOME/.clap" "$HOME/.local/lib/enkerli"
+  scan_place local "$ROOT/usr/local/lib/lv2" "$ROOT/usr/local/lib/vst3" "$ROOT/usr/local/lib/clap" "$ROOT/usr/local/lib/enkerli"
+  scan_place package "$ROOT/usr/lib/lv2" "$ROOT/usr/lib/vst3" "$ROOT/usr/lib/clap" "$ROOT/usr/lib/enkerli"
+} > "$FOUND"
+
+# The table adds keep (1 for the newest copy of a piece in a format) and copies.
+while IFS="$TAB" read -r name fmt place path when pkg; do
+  best="" bestwhen=-1 n=0
+  while IFS="$TAB" read -r n2 f2 p2 path2 w2 k2; do
+    [ "$(norm "$n2")" = "$(norm "$name")" ] && [ "$f2" = "$fmt" ] || continue
+    n=$((n + 1))
+    if [ "${w2:-0}" -gt "$bestwhen" ]; then best="$path2" bestwhen="${w2:-0}"; fi
+  done < "$FOUND"
+  keep=0; [ "$path" = "$best" ] && keep=1
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$fmt" "$place" "$path" "${when:-0}" "$pkg" "$keep" "$n"
+done < "$FOUND" > "$TABLE"
+HAS_DUPES=0; awk -F'\t' '$8>1{f=1} END{exit !f}' "$TABLE" && HAS_DUPES=1
+
+show() {
+  if [ ! -s "$TABLE" ]; then printf 'None of the suite'"'"'s plug-ins or apps are installed here.\n'; return; fi
+  printf 'Installed pieces of the suite:\n'
+  cut -f1 "$TABLE" | awk '!s[tolower($0)]++' | while IFS= read -r p; do
+    for pl in home local package; do
+      fm="$(awk -F'\t' -v p="$p" -v pl="$pl" 'tolower($1)==tolower(p) && $3==pl {print toupper($2)}' "$TABLE" | sed 's/^APP$/app/' | paste -sd, - | sed 's/,/, /g')"
+      [ -n "$fm" ] && printf '  %-20s %-27s %s\n' "$p" "$(place_name "$pl")" "$fm"
+    done
+  done
+  if [ "$HAS_DUPES" = 1 ]; then
+    printf '\nInstalled more than once (linux-uninstall --duplicates keeps the newest):\n'
+    show_dupes
+  fi
+}
+show_dupes() {
+  awk -F'\t' '$8>1' "$TABLE" | sort -t "$TAB" -k1,1f -k2,2 -k7,7r | while IFS="$TAB" read -r name fmt place path when pkg keep n; do
+    if [ "$keep" = 1 ]; then m=keep; else m=move; fi
+    printf '  %-4s %-18s %-4s %-27s dated %s\n' "$m" "$name" "$fmt" "$(place_name "$place")" "$(day "$when")"
+  done
+}
+
+if [ "$LIST" = 1 ]; then show; exit 0; fi
+
+# ── What to remove ───────────────────────────────────────────────────────────
+if [ "$ALL" = 0 ] && [ "$DUPES" = 0 ] && [ ${#NAMES[@]} -eq 0 ]; then
+  if [ "$GUI" = 1 ]; then
+    command -v zenity >/dev/null || die "--gui needs zenity (sudo apt install zenity), or run it in a terminal"
+    [ -s "$TABLE" ] || { zenity --info --text="None of the MTILT Suite is installed here." 2>/dev/null; exit 0; }
+    set --
+    if [ "$HAS_DUPES" = 1 ]; then set -- "$@" FALSE "duplicates" "Clean up duplicates: keep the newest copy of each"; fi
+    while IFS= read -r p; do set -- "$@" FALSE "$p" "$p"; done < <(cut -f1 "$TABLE" | awk '!s[tolower($0)]++')
+    picks="$(zenity --list --checklist --title="Uninstall MTILT Suite" --text="What to remove (every format, every place)" \
+      --column=" " --column=id --column=Piece --hide-column=2 --print-column=2 --separator='
+' --height=450 --width=420 "$@")" || exit 0
+    [ -n "$picks" ] || exit 0
+    YES=1
+    while IFS= read -r x; do
+      if [ "$x" = duplicates ]; then DUPES=1; else NAMES+=("$x"); fi
+    done <<< "$picks"
+  else
+    show
+    [ -s "$TABLE" ] || exit 0
+    printf '\nType the names of the pieces to remove (several, separated by commas), "all",'
+    [ "$HAS_DUPES" = 1 ] && printf ' "duplicates",'
+    printf ' or nothing to stop: '
+    read -r line || exit 0
+    [ -n "$line" ] || exit 0
+    IFS=',' read -ra picks <<< "$line"
+    for x in "${picks[@]}"; do
+      x="$(printf '%s' "$x" | sed 's/^ *//;s/ *$//')"
+      case "$(norm "$x")" in all) ALL=1 ;; duplicates|duplicate) DUPES=1 ;; "") ;; *) NAMES+=("$x") ;; esac
+    done
+  fi
+fi
+
+GOING=()   # lines: name, format, place, path, package
+add() { local g; for g in ${GOING[@]+"${GOING[@]}"}; do [ "$(cut -f4 <<< "$g")" = "$4" ] && return 0; done; GOING+=("$1$TAB$2$TAB$3$TAB$4$TAB$5"); }
+in_place() { [ -z "$WHERE" ] || [ "$1" = "$WHERE" ]; }
+while IFS="$TAB" read -r name fmt place path when pkg keep n; do
+  hit=0
+  [ "$ALL" = 1 ] && in_place "$place" && hit=1
+  for w in ${NAMES[@]+"${NAMES[@]}"}; do [ "$(norm "$w")" = "$(norm "$name")" ] && in_place "$place" && hit=1; done
+  [ "$DUPES" = 1 ] && [ "$n" -gt 1 ] && [ "$keep" = 0 ] && hit=1
+  [ "$hit" = 1 ] && add "$name" "$fmt" "$place" "$path" "$pkg"
+done < "$TABLE"
+for w in ${NAMES[@]+"${NAMES[@]}"}; do
+  known=0
+  while IFS= read -r p; do [ "$(norm "$p")" = "$(norm "$w")" ] && known=1; done < <(cut -f1 "$TABLE")
+  [ "$known" = 1 ] || die "no installed piece is called $w (linux-uninstall --list shows them)"
+done
+if [ "$DUPES" = 1 ]; then
+  if [ "$HAS_DUPES" = 1 ]; then printf 'Installed more than once; the newest copy of each stays:\n'; show_dupes
+  else printf 'No piece is installed more than once.\n'; fi
+fi
+[ ${#GOING[@]} -gt 0 ] || { printf 'Nothing to remove.\n'; exit 0; }
+
+APT=() LOCAL=0
+printf 'These go:\n'
+for g in "${GOING[@]}"; do
+  IFS="$TAB" read -r name fmt place path pkg <<< "$g"
+  case "$place" in
+    package) printf '  %s (installed with apt: see below)\n' "$path"; [ "$pkg" != - ] && APT+=("$pkg") ;;
+    local) printf '  %s (needs sudo)\n' "$path"; LOCAL=1 ;;
+    *) printf '  %s\n' "$path" ;;
+  esac
+done
+if [ "$YES" = 0 ] && [ "$DRY" = 0 ]; then
+  printf 'Yours go to the Trash when there is one. Type yes to go ahead: '
+  read -r a || exit 1
+  [ "$a" = yes ] || [ "$a" = y ] || { printf 'Nothing removed.\n'; exit 0; }
+fi
+if [ "$LOCAL" = 1 ] && [ "$(id -u)" != 0 ] && [ "$DRY" = 0 ]; then
+  printf 'What is in /usr/local needs sudo; running again with it.\n'
+  exec sudo env HOME="$HOME" ${MTILT_ROOT:+MTILT_ROOT="$MTILT_ROOT"} ${MTILT_TRASH:+MTILT_TRASH="$MTILT_TRASH"} "$0" --yes ${ORIG[@]+"${ORIG[@]}"}
+fi
+
+gone() {   # path
+  if [ "$DRY" = 1 ]; then printf '  would remove %s\n' "$1"; return 0; fi
+  if [ -n "${MTILT_TRASH:-}" ]; then
+    local d="$MTILT_TRASH/$(basename "$1")" i=2
+    while [ -e "$d" ]; do d="$MTILT_TRASH/$(basename "$1") $i"; i=$((i + 1)); done
+    mkdir -p "$MTILT_TRASH" && mv "$1" "$d" && printf '  in the Trash: %s\n' "$1" && return 0
+  elif [ "$(id -u)" != 0 ] && command -v gio >/dev/null && gio trash "$1" 2>/dev/null; then
+    printf '  in the Trash: %s\n' "$1"; return 0
+  fi
+  rm -rf "${1:?}" && printf '  removed %s\n' "$1"
+}
+failed=0
+for g in "${GOING[@]}"; do
+  IFS="$TAB" read -r name fmt place path pkg <<< "$g"
+  case "$place" in
+    package) continue ;;
+    local) [ "$(id -u)" = 0 ] || [ "$DRY" = 1 ] || { failed=1; continue; }; pre="$ROOT/usr/local" ;;
+    home) pre="$HOME/.local" ;;
+  esac
+  gone "$path" || failed=1
+  if [ "$fmt" = app ] && [ "$DRY" = 0 ]; then   # its command and menu entry, as install.sh made them
+    s="$(basename "$path")"
+    rm -f "$pre/bin/$s" "$pre/share/applications/com.enkerli.$s.desktop"
+  fi
+done
+if [ ${#APT[@]} -gt 0 ]; then
+  pk="$(printf '%s\n' "${APT[@]}" | sort -u | paste -sd' ' -)"
+  printf '\nInstalled with apt, so apt takes them out (every format of the package):\n  sudo apt remove %s\n' "$pk"
+fi
+[ "$GUI" = 1 ] && command -v zenity >/dev/null && zenity --info --text="Done. Rescan plug-ins in your host to see the change." 2>/dev/null
+printf 'Done. Rescan plug-ins in your host to see the change.\n'
+exit "$failed"
