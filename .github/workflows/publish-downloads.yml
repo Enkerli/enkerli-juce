@@ -1,5 +1,8 @@
 # Puts the newest installers where anyone can download them without a GitHub
-# account: https://mtilt.ca/downloads/ (Koumbit shared hosting, AlternC).
+# account: https://www.mtilt.ca/downloads/ (Koumbit shared hosting, AlternC).
+# The address is www because AlternC keeps the bare mtilt.ca as a fixed
+# redirect to www and won't serve the folder from it (mtilt-suite
+# docs/HOSTING.md, "Why www").
 #
 # Why not GitHub: Actions artifacts need a sign-in and expire after 30 days,
 # and a Release needs a tag, which is Alex's call each time. The suite's own
@@ -22,12 +25,14 @@
 #   secret   MTILT_FTP_HOST      the FTP server's name, as Koumbit gives it
 #   secret   MTILT_FTP_USER      an FTP account made only for deploys
 #   secret   MTILT_FTP_PASSWORD  its password
-#   variable MTILT_FTP_DIR       the folder mtilt.ca is served from, as that
-#                                FTP account sees it (default /)
-#   variable MTILT_SITE_URL      default https://mtilt.ca
+#   variable MTILT_FTP_DIR       the folder the site is served from, as that
+#                                FTP account sees it (default /; leave it
+#                                unset for Koumbit's deploy account, which
+#                                opens in the site folder)
+#   variable MTILT_SITE_URL      default https://www.mtilt.ca
 # mtilt-suite's deploy-pages.yml uses the same three secrets for the site
 # itself and leaves downloads/ alone; this workflow touches nothing else.
-name: Publish downloads (mtilt.ca)
+name: Publish downloads (www.mtilt.ca)
 
 on:
   workflow_run:
@@ -52,7 +57,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       HAS_FTP: ${{ secrets.MTILT_FTP_PASSWORD != '' && secrets.MTILT_FTP_HOST != '' && secrets.MTILT_FTP_USER != '' }}
-      SITE_URL: ${{ vars.MTILT_SITE_URL || 'https://mtilt.ca' }}
+      SITE_URL: ${{ vars.MTILT_SITE_URL || 'https://www.mtilt.ca' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
 
@@ -101,7 +106,7 @@ jobs:
       # Installers first, the files that point at them last, so latest.json
       # never names a file that isn't there yet. --delete then takes away what
       # a piece no longer ships. Only downloads/ is ever touched.
-      - name: Upload to mtilt.ca
+      - name: Upload to www.mtilt.ca
         if: env.HAS_FTP == 'true'
         env:
           FTP_HOST: ${{ secrets.MTILT_FTP_HOST }}
@@ -129,8 +134,12 @@ jobs:
         if: env.HAS_FTP == 'true'
         run: |
           set -euo pipefail
-          curl -fsS --retry 3 "$SITE_URL/downloads/latest.json" -o served.json
-          cmp served.json site/downloads/latest.json && echo "latest.json on $SITE_URL matches this run"
+          # -L follows a redirect at the host (AlternC sends the bare name to
+          # www) instead of saving its HTML page and failing jq on it, and the
+          # warning names the address that actually answered.
+          final="$(curl -fsSL --retry 3 -o served.json -w '%{url_effective}' "$SITE_URL/downloads/latest.json")"
+          [ "$final" = "$SITE_URL/downloads/latest.json" ] || echo "::warning::$SITE_URL/downloads/latest.json redirects to $final; set MTILT_SITE_URL to the address that serves the site"
+          cmp served.json site/downloads/latest.json && echo "latest.json on $final matches this run"
           first="$(jq -r '.files[0].path' served.json)"
           want="$(jq -r '.files[0].sha256' served.json)"
           got="$(curl -fsSL --retry 3 "$SITE_URL/downloads/$first" | sha256sum | cut -d' ' -f1)"
