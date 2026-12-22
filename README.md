@@ -50,7 +50,7 @@ whole MTILT Suite and one per piece (Flue, Consort, Vane FX…):
 
 Artifacts need a GitHub sign-in and expire after 30 days, so
 [`publish-downloads.yml`](.github/workflows/publish-downloads.yml) puts the
-newest full set on the suite's own host, <https://www.mtilt.ca/downloads/>, under
+newest full set on the suite's own host, <https://mtilt.ca/downloads/>, under
 names without a version (`mac/mtilt-suite.pkg`, `linux/flue_amd64.deb`…), with
 an index page, checksums and `latest.json`, which the landing page reads.
 [`tools/downloads-site`](tools/downloads-site) lays the folder out

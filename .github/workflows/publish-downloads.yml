@@ -1,8 +1,7 @@
 # Puts the newest installers where anyone can download them without a GitHub
-# account: https://www.mtilt.ca/downloads/ (Koumbit shared hosting, AlternC).
-# The address is www because AlternC keeps the bare mtilt.ca as a fixed
-# redirect to www and won't serve the folder from it (mtilt-suite
-# docs/HOSTING.md, "Why www").
+# account: https://mtilt.ca/downloads/ (Koumbit shared hosting, AlternC).
+# Koumbit serves the site on the bare mtilt.ca and redirects www to it
+# (changed 2026-12-22; mtilt-suite docs/HOSTING.md, "Which name").
 #
 # Why not GitHub: Actions artifacts need a sign-in and expire after 30 days,
 # and a Release needs a tag, which is Alex's call each time. The suite's own
@@ -31,10 +30,10 @@
 #                                FTP account sees it (default /; leave it
 #                                unset for Koumbit's deploy account, which
 #                                opens in the site folder)
-#   variable MTILT_SITE_URL      default https://www.mtilt.ca
+#   variable MTILT_SITE_URL      default https://mtilt.ca
 # mtilt-suite's deploy-pages.yml uses the same three secrets for the site
 # itself and leaves downloads/ alone; this workflow touches nothing else.
-name: Publish downloads (www.mtilt.ca)
+name: Publish downloads (mtilt.ca)
 
 on:
   workflow_run:
@@ -59,7 +58,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       HAS_FTP: ${{ secrets.MTILT_FTP_PASSWORD != '' && secrets.MTILT_FTP_HOST != '' && secrets.MTILT_FTP_USER != '' }}
-      SITE_URL: ${{ vars.MTILT_SITE_URL || 'https://www.mtilt.ca' }}
+      SITE_URL: ${{ vars.MTILT_SITE_URL || 'https://mtilt.ca' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
 
@@ -135,7 +134,7 @@ jobs:
       # Installers first, the files that point at them last, so latest.json
       # never names a file that isn't there yet. --delete then takes away what
       # a piece no longer ships. Only downloads/ is ever touched.
-      - name: Upload to www.mtilt.ca
+      - name: Upload to mtilt.ca
         id: upload
         if: env.HAS_FTP == 'true'
         env:
@@ -171,13 +170,27 @@ jobs:
         run: |
           set -euo pipefail
           c=(curl -fsSL --connect-timeout 45 --max-time 300 --retry 5 --retry-delay 20 --retry-all-errors)
-          # -L follows a redirect at the host (AlternC sends the bare name to
-          # www) instead of saving its HTML page and failing jq on it, and the
-          # warning names the address that actually answered.
-          if ! final="$("${c[@]}" -o served.json -w '%{url_effective}' "$SITE_URL/downloads/latest.json")"; then
-            echo "::warning title=Not read back::$SITE_URL didn't answer over HTTPS; the FTP upload succeeded, so the files are there, but this run couldn't check them"
-            exit 0
-          fi
+          # -L follows a redirect at the host (Koumbit sends www to the bare
+          # name) instead of saving its HTML page and failing jq on it, and the
+          # warning names the address that actually answered. Only a host that
+          # can't be reached is a warning (curl 6 no such name, 7 refused, 28
+          # timed out, 35 TLS handshake); a redirect loop (47, how the
+          # www/bare-name clash of 2026-12-22 showed) or an error page (22)
+          # means visitors can't get the files either, so the run fails.
+          rc=0
+          final="$("${c[@]}" -o served.json -w '%{url_effective}' "$SITE_URL/downloads/latest.json")" || rc=$?
+          case "$rc" in
+            0) ;;
+            6|7|28|35)
+              echo "::warning title=Not read back::$SITE_URL didn't answer over HTTPS (curl $rc); the FTP upload succeeded, so the files are there, but this run couldn't check them"
+              exit 0 ;;
+            47)
+              echo "::error title=Redirect loop::$SITE_URL/downloads/latest.json keeps redirecting; compare mtilt-suite hosting/mtilt.ca/htaccess with the host's own redirect"
+              exit 1 ;;
+            *)
+              echo "::error title=Not served::$SITE_URL/downloads/latest.json failed (curl $rc) although the FTP upload succeeded"
+              exit 1 ;;
+          esac
           [ "$final" = "$SITE_URL/downloads/latest.json" ] || echo "::warning::$SITE_URL/downloads/latest.json redirects to $final; set MTILT_SITE_URL to the address that serves the site"
           cmp served.json site/downloads/latest.json || { echo "::error::latest.json on $final is not the one this run uploaded"; exit 1; }
           echo "latest.json on $final matches this run"

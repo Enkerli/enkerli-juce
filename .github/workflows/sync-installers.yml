@@ -1,4 +1,4 @@
-# Keeps www.mtilt.ca/downloads/ in step with every piece's main branch, so a
+# Keeps mtilt.ca/downloads/ in step with every piece's main branch, so a
 # merge in any piece's repo reaches the installers and the downloads page with
 # no manual run. GitHub can't wake a workflow here from a run in another repo
 # without a personal token in each piece's repo, so this looks every quarter
