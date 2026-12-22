@@ -180,6 +180,7 @@ def main() -> int:
         pieces_with_builds: set[str] = set()
         for plat, suffix in plats.items():
             st = stamps(plat)
+            say(f"{wf}: {sum(1 for v in st.values() if v)} of {len(st)} pieces have a {plat} build on main")
             for piece, built in st.items():
                 if not built:
                     continue
