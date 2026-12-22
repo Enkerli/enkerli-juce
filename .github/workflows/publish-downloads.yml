@@ -174,3 +174,15 @@ jobs:
           got="$(curl -fsSL --retry 3 "$SITE_URL/downloads/$first" | sha256sum | cut -d' ' -f1)"
           [ "$got" = "$want" ] || { echo "::error::$first on the site does not match its checksum"; exit 1; }
           echo "$first downloads and matches its checksum"
+
+      # The list the site now serves, kept beside the run: mtilt-suite's
+      # deploy-pages.yml draws the Download section from it when the shared host
+      # is too slow to answer, and its refresh-downloads.yml redeploys the site
+      # after each run that gets this far.
+      - name: Keep the list for the site's build
+        if: env.HAS_FTP == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
+        with:
+          name: downloads-latest
+          retention-days: 90
+          path: site/downloads/latest.json
