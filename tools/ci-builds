@@ -9,6 +9,11 @@
 #   ci-builds [--platform P] --branch B DIR ...           another branch than main
 #   ci-builds --list [--platform P]                       the pieces as a JSON array
 #                                                         (for a CI matrix)
+#   ci-builds --stamps [--platform P]                     each piece's newest build on
+#                                                         the branch, one line each:
+#                                                         piece<TAB>created<TAB>run<TAB>commit
+#                                                         (created is empty when none is
+#                                                         kept; sync-installers reads this)
 #
 # CI_BUILDS_BRANCHES="Enkerli/twirl-dpf=windows-build ..." takes those repos'
 # builds from another branch than BRANCH, to try a piece's branch in an
@@ -49,12 +54,13 @@ Vane FX            | Enkerli/Vane                      | Vane-macOS-bundles,Vane
 die() { printf 'ci-builds: %s\n' "$*" >&2; exit 1; }
 trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
 
-PLATFORM=mac BRANCH=main LIST=0
+PLATFORM=mac BRANCH=main LIST=0 STAMPS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --platform) PLATFORM="$2"; shift 2 ;;
     --branch) BRANCH="$2"; shift 2 ;;
     --list) LIST=1; shift ;;
+    --stamps) STAMPS=1; shift ;;
     -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1 (see --help)" ;;
     *) break ;;
@@ -77,10 +83,6 @@ if [ "$LIST" = 1 ]; then
   exit 0
 fi
 
-OUT="${1:-}"; [ -n "$OUT" ] || die "name a folder (see --help)"; shift
-command -v gh >/dev/null || die "gh not found (brew install gh, then gh auth login)"
-mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
-SRC="$OUT/SOURCES.txt"; : > "$SRC"
 
 # The branch to take REPO's builds from: BRANCH, or its CI_BUILDS_BRANCHES entry.
 branch_for() {
@@ -101,6 +103,28 @@ latest() {
      | select(. != null) | \"\(.id) \(.workflow_run.id) \(.workflow_run.head_sha[0:7]) \(.created_at)\"" 2>/dev/null \
     | grep -E '^[0-9]+ [0-9]+ ' | head -1
 }
+# Each piece's newest build, without downloading anything.
+if [ "$STAMPS" = 1 ]; then
+  command -v gh >/dev/null || die "gh not found (brew install gh, then gh auth login)"
+  rows | while IFS="$(printf '\t')" read -r piece repo arts; do
+    info=""
+    IFS=, read -r -a cands <<< "$arts"
+    for a in "${cands[@]}"; do info="$(latest "$repo" "$a")"; [ -n "$info" ] && break; done
+    if [ -n "$info" ]; then
+      read -r _ run sha when <<< "$info"
+      printf '%s\t%s\t%s\t%s\n' "$piece" "$when" "$run" "$sha"
+    else
+      printf '%s\t\t\t\n' "$piece"
+    fi
+  done
+  exit 0
+fi
+
+OUT="${1:-}"; [ -n "$OUT" ] || die "name a folder (see --help)"; shift
+command -v gh >/dev/null || die "gh not found (brew install gh, then gh auth login)"
+mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
+SRC="$OUT/SOURCES.txt"; : > "$SRC"
+
 unpack() {   # zip dest
   if command -v ditto >/dev/null; then ditto -x -k "$1" "$2"
   elif command -v unzip >/dev/null; then unzip -q -o "$1" -d "$2"
