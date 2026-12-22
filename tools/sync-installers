@@ -13,7 +13,8 @@ quarter of an hour (sync-installers.yml) and does what is due:
 
   1. A run that is still going: leave that workflow alone this time.
   2. Jobs GitHub never gave a runner ("The job was not acquired by Runner",
-     macOS capacity, 2026-12-22): ask GitHub to run those jobs again, once.
+     macOS capacity, 2026-12-22): ask GitHub to run those jobs again, up to
+     MAX_RERUNS times.
   3. A piece whose newest main build is newer than the installer run that
      last packaged it, that has no installer yet, or whose installer is more
      than REFRESH_DAYS old (artifacts expire after 30 days): run that
@@ -50,6 +51,9 @@ WORKFLOWS = {
 }
 PUBLISH = "publish-downloads.yml"
 BUSY = {"queued", "in_progress", "waiting", "pending", "requested"}
+# Mac runners can be scarce for hours (2026-12-22: 11 of 16 jobs never got one,
+# twice), so jobs that never started are tried again up to this many times.
+MAX_RERUNS = 4
 
 log_lines: list[str] = []
 
@@ -154,7 +158,7 @@ def main() -> int:
             continue
         if runs:
             newest = runs[0]
-            if newest["conclusion"] in ("failure", "cancelled") and newest["run_attempt"] == 1 and stranded(newest):
+            if newest["conclusion"] in ("failure", "cancelled") and newest["run_attempt"] <= MAX_RERUNS and stranded(newest):
                 say(f"{wf}: run {newest['id']} had jobs GitHub never gave a runner; {act} run them again")
                 if not a.dry_run:
                     gh("api", "-X", "POST", f"repos/{REPO}/actions/runs/{newest['id']}/rerun-failed-jobs")
