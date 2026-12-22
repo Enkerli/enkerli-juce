@@ -17,9 +17,16 @@
 # Reading other repos' builds needs no secret: they are public, and the
 # workflow's own token can read their artifacts.
 name: Installers (Mac)
+# sync-installers reads this title to know which pieces a run built.
+run-name: ${{ inputs.pieces != '' && inputs.pieces != null && format('Mac installers for {0}', inputs.pieces) || 'Mac installers for every piece' }}
 
 on:
   workflow_dispatch:
+    inputs:
+      pieces:
+        description: 'Only these pieces, as a JSON array (["Flue", "Vane"]); the whole suite is always built. Empty for every piece.'
+        required: false
+        default: ''
   push:
     branches: [main]
     paths:
@@ -34,6 +41,11 @@ permissions:
   contents: read
   actions: read
 
+# One Mac run at a time per branch; a second waits instead of racing the first.
+concurrency:
+  group: installers-mac-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # The pieces, from ci-builds' table, with the whole suite first.
   plan:
@@ -42,8 +54,14 @@ jobs:
       pieces: ${{ steps.list.outputs.pieces }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      # The whole suite first, then every piece, or the ones asked for.
       - id: list
-        run: echo "pieces=$(tools/ci-builds --list --platform mac | jq -c '["MTILT Suite"] + .')" >> "$GITHUB_OUTPUT"
+        env:
+          WANT: ${{ inputs.pieces }}
+        run: |
+          set -euo pipefail
+          echo "pieces=$(tools/ci-builds --list --platform mac | jq -c --arg want "${WANT:-}" \
+            '["MTILT Suite"] + (if $want == "" then . else ($want | fromjson) as $w | map(select(. as $p | $w | index($p))) end)')" >> "$GITHUB_OUTPUT"
       - name: Uninstaller tests (fake bundles)
         run: tools/tests/mac-uninstall.sh
 
@@ -53,6 +71,9 @@ jobs:
     runs-on: macos-latest
     strategy:
       fail-fast: false
+      # GitHub's Mac runners are scarce: with all 16 asked for at once, three
+      # never got one (run 50944788716). Fewer at a time queue here instead.
+      max-parallel: 6
       matrix:
         piece: ${{ fromJSON(needs.plan.outputs.pieces) }}
     env:
