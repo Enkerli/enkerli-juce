@@ -136,6 +136,7 @@ jobs:
       # never names a file that isn't there yet. --delete then takes away what
       # a piece no longer ships. Only downloads/ is ever touched.
       - name: Upload to www.mtilt.ca
+        id: upload
         if: env.HAS_FTP == 'true'
         env:
           FTP_HOST: ${{ secrets.MTILT_FTP_HOST }}
@@ -159,19 +160,32 @@ jobs:
           bye
           EOF
 
+      # The upload above already succeeded over FTP. This reads it back over
+      # HTTPS, which the shared host sometimes refuses GitHub's runners for
+      # minutes at a time (run 51030847104: four 2-minute connect timeouts right
+      # after a good upload). A host that doesn't answer is a warning, so the
+      # publish still counts and the site's Download section still follows;
+      # a file that answers with the wrong contents is still an error.
       - name: Check what the site now serves
         if: env.HAS_FTP == 'true'
         run: |
           set -euo pipefail
+          c=(curl -fsSL --connect-timeout 45 --max-time 300 --retry 5 --retry-delay 20 --retry-all-errors)
           # -L follows a redirect at the host (AlternC sends the bare name to
           # www) instead of saving its HTML page and failing jq on it, and the
           # warning names the address that actually answered.
-          final="$(curl -fsSL --retry 3 -o served.json -w '%{url_effective}' "$SITE_URL/downloads/latest.json")"
+          if ! final="$("${c[@]}" -o served.json -w '%{url_effective}' "$SITE_URL/downloads/latest.json")"; then
+            echo "::warning title=Not read back::$SITE_URL didn't answer over HTTPS; the FTP upload succeeded, so the files are there, but this run couldn't check them"
+            exit 0
+          fi
           [ "$final" = "$SITE_URL/downloads/latest.json" ] || echo "::warning::$SITE_URL/downloads/latest.json redirects to $final; set MTILT_SITE_URL to the address that serves the site"
-          cmp served.json site/downloads/latest.json && echo "latest.json on $final matches this run"
+          cmp served.json site/downloads/latest.json || { echo "::error::latest.json on $final is not the one this run uploaded"; exit 1; }
+          echo "latest.json on $final matches this run"
           first="$(jq -r '.files[0].path' served.json)"
           want="$(jq -r '.files[0].sha256' served.json)"
-          got="$(curl -fsSL --retry 3 "$SITE_URL/downloads/$first" | sha256sum | cut -d' ' -f1)"
+          if ! got="$("${c[@]}" "$SITE_URL/downloads/$first" | sha256sum | cut -d' ' -f1)"; then
+            echo "::warning title=Not read back::$first didn't download over HTTPS; this run couldn't check it"; exit 0
+          fi
           [ "$got" = "$want" ] || { echo "::error::$first on the site does not match its checksum"; exit 1; }
           echo "$first downloads and matches its checksum"
 
@@ -180,7 +194,7 @@ jobs:
       # is too slow to answer, and its refresh-downloads.yml redeploys the site
       # after each run that gets this far.
       - name: Keep the list for the site's build
-        if: env.HAS_FTP == 'true'
+        if: always() && steps.upload.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with:
           name: downloads-latest
