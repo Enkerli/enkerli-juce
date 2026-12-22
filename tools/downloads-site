@@ -11,7 +11,8 @@ go to the suite's own host instead, under names that never change:
 
     downloads/
       index.html             every piece, every platform, sizes and checksums
-      downloads.css          its look (no script anywhere on the page)
+      downloads.css          the table's look; the rest is the landing page's
+                             ../style.css (no script anywhere on the page)
       latest.json            the same list for machines: the landing page's
                              build reads it to draw its Download section
       SHA256SUMS.txt         `shasum -a 256 -c SHA256SUMS.txt` beside the files
@@ -200,12 +201,66 @@ def build(inp: Path, out: Path, names: dict[str, str], builds: dict[str, str], b
     if src:
         items = "".join(f'<li><a href="{html.escape(p.name)}">{html.escape(p.name)}</a></li>' for p in src)
         (out / "sources" / "index.html").write_text(
-            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            '<title>What went into each installer</title><link rel="stylesheet" href="../downloads.css"></head>'
-            f'<body><main><p><a href="../">← Downloads</a></p><h1>What went into each installer</h1>'
-            f'<p>Each file names the CI runs and commits an installer was made from.</p><ul>{items}</ul></main></body></html>\n')
+            '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            f'{CSP}\n<title>What went into each installer</title>\n'
+            f'{HEAD_LINKS.format(up="../../", here="../")}\n</head>\n<body>\n{topbar("../../")}\n'
+            '<main><section><div class="wrap">\n<p><a href="../">← Downloads</a></p>\n'
+            '<h1 class="page-title">What went into each installer</h1>\n'
+            f'<p class="sub">Each file names the CI runs and commits an installer was made from.</p>\n<ul>{items}</ul>\n'
+            f'</div></section></main>\n\n{FOOTER}\n</body>\n</html>\n')
     return manifest
+
+
+# ── The frame: the landing page's own look ────────────────────────────────
+# The downloads folder sits under the suite's site (https://www.mtilt.ca/), so
+# its pages borrow the landing page's stylesheet, fonts and favicon from one
+# folder up instead of keeping a copy that would drift: mtilt-suite's
+# docs/style.css is the one source of the look ("paper & ink"), and
+# deploy-pages.yml puts it at the site's root beside favicon.ico. The classes
+# used here (topbar, wrap, brand, topnav, hero, eyebrow, lede, cta, btn, sub,
+# note, footer) are the landing page's; mtilt-suite's style.css says so where
+# they are defined. downloads.css adds only what the landing page has no class
+# for, chiefly the table, which stays plain black on white in light and dark.
+# If style.css is missing (the folder opened on its own), downloads.css's
+# fallback keeps the page legible.
+
+# The policy names fonts because style.css loads the suite's self-hosted ones.
+CSP = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'self'; "
+       "font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'\">")
+
+HEAD_LINKS = (
+    '<link rel="stylesheet" href="{up}style.css">\n'
+    '<link rel="stylesheet" href="{here}downloads.css">\n'
+    '<link rel="icon" href="{up}favicon.ico" sizes="32x32">\n'
+    '<link rel="icon" href="{up}favicon.svg" type="image/svg+xml">\n'
+    '<link rel="apple-touch-icon" href="{up}apple-touch-icon.png">')
+
+# The landing page's top bar, its links pointed one or two folders up. Same
+# entries as mtilt-suite docs/site.md's nav block; keep the two in step.
+NAV = [
+    ("Tools", "#wind"),
+    ("Download", "#download"),
+    ("Start here", "doc.html?p=suite-guide"),
+    ("The story", "doc.html?p=the-story"),
+    ("Where they run", "doc.html?p=platforms"),
+    ("Roadmap", "doc.html?p=roadmap"),
+    ("GitHub", "https://github.com/Enkerli/mtilt-suite"),
+]
+
+
+def topbar(up: str) -> str:
+    links = "\n".join(
+        f'    <a href="{html.escape(h if h.startswith("https:") else up + h)}">{html.escape(t)}</a>'
+        for t, h in NAV)
+    return (f'<div class="topbar"><div class="wrap">\n  <a class="brand" href="{up}">MTILT</a>\n'
+            f'  <nav class="topnav">\n{links}\n  </nav>\n</div></div>')
+
+
+FOOTER = ('<footer><div class="wrap">\n  MTILT · All these tools are Public Domain. '
+          'Installers built by GitHub Actions from '
+          '<a href="https://github.com/Enkerli/enkerli-juce">github.com/Enkerli/enkerli-juce</a> and '
+          '<a href="https://github.com/Enkerli/mtilt-suite">github.com/Enkerli/mtilt-suite</a>.\n</div></footer>')
 
 
 def render(m: dict) -> str:
@@ -236,61 +291,99 @@ def render(m: dict) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+{CSP}
 <title>Download the MTILT Suite</title>
-<link rel="stylesheet" href="downloads.css">
+<meta name="description" content="Installers for every piece of the MTILT Suite, for Mac, Linux and Windows, with checksums. No account needed.">
+{HEAD_LINKS.format(up="../", here="")}
 <!-- GENERATED by enkerli-juce tools/downloads-site; do not edit on the server. -->
 </head>
 <body>
+{topbar("../")}
+<header class="hero"><div class="wrap">
+  <p class="eyebrow">MTILT · Downloads</p>
+  <h1>Download the <em>MTILT Suite</em></h1>
+  <p class="lede">Every piece as plug-ins for music software (AU on a Mac, VST3, CLAP, LV2 on Linux), with a small standalone app beside each. Take <strong>MTILT Suite</strong> for everything at once, or one piece at a time; either can update the other.</p>
+  <div class="cta">
+    <a class="btn primary" href="#every-piece">Every piece</a>
+    <a class="btn" href="#checking">Checking a download</a>
+  </div>
+</div></header>
+
 <main>
-<p><a href="../">← MTILT</a></p>
-<h1>Download the MTILT Suite</h1>
-<p>Every piece as plug-ins for music software (AU on a Mac, VST3, CLAP, LV2 on Linux), with a small standalone app beside each. Take <strong>MTILT Suite</strong> for everything at once, or one piece at a time; either can update the other.</p>
-<p>Built by GitHub Actions from the public source on every change. Public Domain (CC0). Nothing here asks for an account, and the pieces work offline.</p>
-<h2>What each file is</h2>
-<ul class="kinds">{kinds}</ul>
-<p>To remove the suite from a Mac, open <em>Uninstall MTILT Suite</em> in Applications › MTILT Suite. On Linux, <code>./install.sh --uninstall</code> or <code>sudo apt remove</code>; on Windows, Settings › Apps.</p>
-<h2>Every piece</h2>
-<div class="scroll" tabindex="0" role="region" aria-label="Every piece, by platform">
-<table>
-<thead><tr><th scope="col">Piece</th>{head_cells}</tr></thead>
-<tbody>
+
+<section><div class="wrap">
+  <h2>What each file is</h2>
+  <p class="sub">Built by GitHub Actions from the public source on every change. Public Domain (CC0). Nothing here asks for an account, and the pieces work offline.</p>
+  <ul class="kinds">{kinds}</ul>
+  <p class="note">To remove the suite from a Mac, open <em>Uninstall MTILT Suite</em> in Applications › MTILT Suite. On Linux, <code>./install.sh --uninstall</code> or <code>sudo apt remove</code>; on Windows, Settings › Apps.</p>
+</div></section>
+
+<section id="every-piece"><div class="wrap">
+  <h2>Every piece</h2>
+  <p class="sub">One row per piece, one column per platform. Each file’s SHA-256 checksum is under its name.</p>
+  <div class="dl-table" tabindex="0" role="region" aria-label="Every piece, by platform">
+  <table>
+  <thead><tr><th scope="col">Piece</th>{head_cells}</tr></thead>
+  <tbody>
 {chr(10).join(rows)}
-</tbody>
-</table>
-</div>
-<h2>Checking a download</h2>
-<p>Each file's SHA-256 checksum is under its name, and all of them are in <a href="SHA256SUMS.txt">SHA256SUMS.txt</a>. On a Mac or Linux: <code>shasum -a 256 FILE</code>. In Windows PowerShell: <code>Get-FileHash FILE</code>. Which CI runs and commits went into each installer is in <a href="sources/">sources/</a>; the same list for programs is <a href="latest.json">latest.json</a>.</p>
-<p>iPad: the AUv3 versions are not offered here yet (they go through Apple’s TestFlight, which is still being set up).</p>
-<p class="meta">Builds: {builds or "not recorded"}. Page made {e(m["generated"])}.</p>
+  </tbody>
+  </table>
+  </div>
+</div></section>
+
+<section id="checking"><div class="wrap">
+  <h2>Checking a download</h2>
+  <p>All the checksums are in <a href="SHA256SUMS.txt">SHA256SUMS.txt</a>. On a Mac or Linux: <code>shasum -a 256 FILE</code>. In Windows PowerShell: <code>Get-FileHash FILE</code>. Which CI runs and commits went into each installer is in <a href="sources/">sources/</a>; the same list for programs is <a href="latest.json">latest.json</a>.</p>
+  <p class="note">iPad: the AUv3 versions are not offered here yet (they go through Apple’s TestFlight, which is still being set up).</p>
+  <p class="meta">Builds: {builds or "not recorded"}. Page made {e(m["generated"])}.</p>
+</div></section>
+
 </main>
+
+{FOOTER}
 </body>
 </html>
 """
 
 
-# Plain and legible in light and dark, large targets, no web fonts, no script.
-CSS = """:root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fbfaf7; --muted: #5d5d63; --line: #d9d6cf; --link: #0b57d0; }
-@media (prefers-color-scheme: dark) { :root { --fg: #f2f1ee; --bg: #17171a; --muted: #b4b3b8; --line: #3a3a40; --link: #8ab4ff; } }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 1.0625rem/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-main { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
-a { color: var(--link); }
-a:focus-visible, .scroll:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
-h1 { font-size: 2rem; line-height: 1.2; margin: 0.5rem 0 1rem; }
-h2 { font-size: 1.35rem; margin-top: 2.25rem; }
-code { font-size: 0.9em; }
-.scroll { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; min-width: 48rem; }
-th, td { text-align: left; vertical-align: top; padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--line); }
-td ul { list-style: none; margin: 0; padding: 0; }
-td li { margin: 0 0 0.6rem; }
-td li a { display: inline-block; padding: 0.2rem 0; font-weight: 600; word-break: break-all; }
-.size { color: var(--muted); white-space: nowrap; }
-.sum { display: block; color: var(--muted); font-size: 0.72rem; word-break: break-all; }
-.none { color: var(--muted); }
-.meta { color: var(--muted); font-size: 0.9rem; margin-top: 2rem; }
-@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+# Only what the landing page's style.css has no class for. The table stays
+# plain black on white, in light and dark alike: one surface that reads the
+# same everywhere, for a list people scan for one file name.
+CSS = """/* downloads.css: written by enkerli-juce tools/downloads-site.
+   The look comes from ../style.css (mtilt-suite docs/style.css). */
+
+/* Fallback when ../style.css is not there: :where() weighs nothing, so
+   style.css wins wherever it loads. */
+:where(body) { margin: 0; font: 1.0625rem/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f4efe6; color: #2a2620; }
+:where(.wrap) { max-width: 980px; margin: 0 auto; padding: 0 20px; }
+:where(.topnav) { display: flex; flex-wrap: wrap; gap: 0 18px; }
+
+/* The page's own title on sources/ (the main page's is the hero's h1). */
+.page-title { font-family: var(--sans, system-ui), sans-serif; font-size: 30px; line-height: 1.15; margin: 8px 0 6px; }
+
+/* What each file is: the landing page's doc-card look, as a list */
+.kinds { list-style: none; margin: 0 0 18px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.kinds li { background: var(--raised, #fbf8f1); border: 1px solid var(--border, #ddd4c4); border-radius: 10px; padding: 10px 14px; font-size: 14.5px; color: var(--ink2, #4a443a); }
+
+/* The table: plain black on white, whatever the page's theme */
+.dl-table { overflow-x: auto; background: #fff; color: #000; color-scheme: light; border: 1px solid #000; border-radius: var(--radius, 14px); }
+.dl-table:focus-visible, .dl-table a:focus-visible { outline: 3px solid #000; outline-offset: 2px; }
+.dl-table table { border-collapse: collapse; width: 100%; min-width: 46rem; font-size: 15px; }
+.dl-table th, .dl-table td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid #c8c8c8; color: #000; }
+.dl-table thead th { font-family: var(--sans, system-ui), sans-serif; font-weight: 700; border-bottom: 2px solid #000; }
+.dl-table tbody th { font-family: var(--sans, system-ui), sans-serif; font-weight: 600; white-space: nowrap; }
+.dl-table tbody tr:last-child > * { border-bottom: 0; }
+.dl-table ul { list-style: none; margin: 0; padding: 0; }
+.dl-table li { margin: 0 0 10px; }
+.dl-table li:last-child { margin-bottom: 0; }
+.dl-table a { color: #000; text-decoration: underline; font-weight: 600; word-break: break-all; display: inline-block; padding: 2px 0; }
+.dl-table a:hover { text-decoration-thickness: 2px; }
+.dl-table .size { white-space: nowrap; }
+.dl-table .sum { display: block; font-family: var(--mono, ui-monospace), monospace; font-size: 11px; color: #000; background: none; border: 0; padding: 0; word-break: break-all; }
+.dl-table .none { font-style: italic; }
+
+.meta { color: var(--muted, #6b665b); font-size: 13.5px; margin-top: 24px; }
+@media (pointer: coarse) { .dl-table li a { padding: 8px 0; } }
 """
 
 
@@ -337,6 +430,12 @@ def self_test() -> None:
         assert "<script" not in page                                 # no script on the page
         assert re.search(r"<[^>]+\son[a-z]+=", page) is None              # and no inline handlers
         assert "Not built for Windows yet" in page                   # Vane FX has no Windows build
+        assert 'href="../style.css"' in page                         # the landing page's look
+        assert 'href="../favicon.svg"' in page and 'href="../favicon.ico"' in page
+        assert "font-src 'self'" in page                             # style.css's fonts may load
+        assert 'class="dl-table"' in page and ".dl-table" in (out / "downloads.css").read_text()
+        src_page = (out / "sources/index.html").read_text()
+        assert 'href="../../style.css"' in src_page and 'href="../downloads.css"' in src_page
         assert json.loads((out / "latest.json").read_text())["format"] == FORMAT
 
         # A file that changed between build and publish is refused.
