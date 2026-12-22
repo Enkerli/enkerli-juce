@@ -9,9 +9,11 @@
 # host has neither limit, and file names there never change, so a link to
 # downloads/mac/mtilt-suite.pkg always gets the newest build.
 #
-# It runs after either installer workflow finishes on main, and from the
-# Actions tab. Each run takes the newest successful run of BOTH workflows, so
-# the folder always holds a full set, then:
+# It runs after either installer workflow finishes on main, when
+# sync-installers.yml finds installers newer than the last publish, and from
+# the Actions tab. Each run takes the newest kept artifact of every installer,
+# from whichever run of either workflow made it, so the folder always holds a
+# full set, then:
 #   1. tools/downloads-site lays the files out under stable names, with an
 #      index page, latest.json (which the landing page reads) and checksums;
 #   2. lftp mirrors that folder to the host over FTP with TLS. Koumbit's
@@ -64,6 +66,11 @@ jobs:
       - name: Check the layout tool
         run: python3 -I tools/downloads-site --self-test
 
+      # An installer run may build only the pieces that changed (sync-installers),
+      # so the folder is gathered from several runs: for each artifact name, the
+      # newest one kept from a run of either workflow on main. A run that failed
+      # for one piece still counts for the others: a job uploads its artifact
+      # only after its own install checks pass.
       # The build number make-pkg/make-linux/make-windows stamp is the run's
       # UTC date and run number; it is read back from the run here. A run that
       # starts just before midnight UTC and builds after it would be a day off
@@ -73,18 +80,40 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p in
-          builds=()
-          for wf in suite-pkg.yml:mac installers-linux-windows.yml:linux,windows; do
-            file="${wf%%:*}"; plats="${wf#*:}"
-            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?branch=main&status=success&per_page=1" \
-                   --jq '.workflow_runs[0] | "\(.id) \(.run_number) \(.created_at[0:10] | gsub("-"; "."))"')"
-            [ -n "$run" ] || { echo "::error::no successful run of $file on main"; exit 1; }
-            read -r id num day <<<"$run"
-            echo "$file: run $id (#$num)"
-            gh run download "$id" -R "$GITHUB_REPOSITORY" -D in
-            for p in ${plats//,/ }; do builds+=(--build "$p=$day.$num"); done
+          : > runs.txt
+          for file in suite-pkg.yml installers-linux-windows.yml; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?branch=main&status=completed&per_page=60" \
+              --jq '.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")
+                    | "\(.id) \(.created_at[0:10] | gsub("-"; ".")).\(.run_number)"' >> runs.txt
           done
-          printf '%s\n' "${builds[@]}" > builds.txt
+          [ -s runs.txt ] || { echo "::error::no finished installer run on main"; exit 1; }
+          : > arts.json
+          for page in 1 2 3 4 5 6 7; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&page=$page" > page.json
+            jq -c '.artifacts[] | select(.expired | not)' page.json >> arts.json
+            [ "$(jq '.artifacts | length' page.json)" -eq 100 ] || break
+          done
+          # name id build, newest per name, only from the runs above
+          jq -rs --rawfile runs runs.txt '
+            ($runs | split("\n") | map(select(. != "") | split(" ") | {key: .[0], value: .[1]}) | from_entries) as $r
+            | map(select(($r[.workflow_run.id | tostring]) != null)
+                  | select(.name | test("-(mac-pkg|linux|windows)$")))
+            | group_by(.name) | map(max_by(.created_at))
+            | .[] | "\(.name) \(.id) \($r[.workflow_run.id | tostring])"' arts.json > pick.txt
+          [ -s pick.txt ] || { echo "::error::no installer artifacts kept from runs on main"; exit 1; }
+          : > builds.txt
+          while read -r name id ver; do
+            echo "$name: artifact $id, build $ver"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "in/$name.zip"
+            mkdir -p "in/$name" && unzip -q -o "in/$name.zip" -d "in/$name" && rm "in/$name.zip"
+            echo "--build-of=$name=$ver" >> builds.txt
+          done < pick.txt
+          # The page's "Builds:" line: the newest build per platform.
+          for plat in mac linux windows; do
+            suffix=$plat; [ $plat = mac ] && suffix=mac-pkg
+            v="$(awk -v s="-$suffix" '$1 ~ s"$" {print $3}' pick.txt | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1)"
+            [ -z "$v" ] || echo "--build=$plat=$v" >> builds.txt
+          done
           du -sh in/* | sort -k2
 
       - name: Lay out the downloads folder
