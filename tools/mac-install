@@ -13,6 +13,7 @@
 #   mac-install --plugins-only ...      AU/VST3/CLAP only, no apps
 #   mac-install --apps-only ...         standalone apps only
 #   mac-install --apps-dir DIR ...      where apps go (default ~/Applications)
+#   mac-install --home-only ...         always ~/Library and ~/Applications, even over a copy for everyone
 #   mac-install --force ...             install even when the build is older than what's installed
 #   mac-install --any-branch ...        install from a repo that is off its default branch
 #   mac-install --dry-run ...           say what would be installed
@@ -24,9 +25,12 @@
 # suite-build.local may define mac_build_dirs_for ALIAS (folders under
 # SUITE_ROOT, one per line) for plug-ins built elsewhere by their own script.
 #
-# Plug-ins go to ~/Library/Audio/Plug-Ins/{Components,VST3,CLAP}. A repo off
-# its default branch is refused, as in suite-build: its build would replace
-# what your DAW loads. A build older than the installed copy is skipped (the
+# Plug-ins go to ~/Library/Audio/Plug-Ins/{Components,VST3,CLAP}, apps to
+# ~/Applications, unless the installer package already put that bundle in the
+# place for everyone (/Library/Audio/Plug-Ins, /Applications): then the build
+# replaces that copy (sudo asks for the password), so a host never sees two.
+# A repo off its default branch is refused, as in suite-build: its build would
+# replace what your DAW loads. A build older than the installed copy is skipped (the
 # installed one came from somewhere newer), unless --force. After an AU
 # changes, macOS's AU cache is reset; Logic still needs a restart to see it.
 #
@@ -54,6 +58,8 @@ PLUG="$HOME/Library/Audio/Plug-Ins"
 die() { printf 'mac-install: %s\n' "$*" >&2; exit 1; }
 
 LIST=0 DRY=0 FORCE=0 ANY=0 PLUGINS=1 APPS=1 APPS_DIR="$HOME/Applications" NAMES=() BUILD=0 PULL=0 RETIRE=0
+HOME_ONLY=0 APPS_DIR_SET=0
+SYS_PLUG="${MTILT_ROOT:-}/Library/Audio/Plug-Ins" SYS_APPS="${MTILT_ROOT:-}/Applications"
 while [ $# -gt 0 ]; do
   case "$1" in
     --list) LIST=1 ;;
@@ -65,7 +71,8 @@ while [ $# -gt 0 ]; do
     --retire) RETIRE=1 ;;
     --plugins-only) APPS=0 ;;
     --apps-only) PLUGINS=0 ;;
-    --apps-dir) [ $# -gt 1 ] || die "--apps-dir needs a folder"; APPS_DIR="$2"; shift ;;
+    --apps-dir) [ $# -gt 1 ] || die "--apps-dir needs a folder"; APPS_DIR="$2"; APPS_DIR_SET=1; shift ;;
+    --home-only) HOME_ONLY=1 ;;
     -h|--help) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1 (--help)" ;;
     *) NAMES+=("$1") ;;
@@ -161,7 +168,7 @@ stamp() {
   stat -f %m "$f" 2>/dev/null || echo 0
 }
 
-dest_for() {   # kind, bundle path
+home_dest() {   # kind, bundle path → where it goes for you only
   case "$1" in
     au) printf '%s\n' "$PLUG/Components/$(basename "$2")" ;;
     vst3) printf '%s\n' "$PLUG/VST3/$(basename "$2")" ;;
@@ -169,6 +176,28 @@ dest_for() {   # kind, bundle path
     app) printf '%s\n' "$APPS_DIR/$(basename "$2")" ;;
   esac
 }
+system_dest() {   # kind, bundle path → where the installer package puts it for everyone
+  case "$1" in
+    au) printf '%s\n' "$SYS_PLUG/Components/$(basename "$2")" ;;
+    vst3) printf '%s\n' "$SYS_PLUG/VST3/$(basename "$2")" ;;
+    clap) printf '%s\n' "$SYS_PLUG/CLAP/$(basename "$2")" ;;
+    app) printf '%s\n' "$SYS_APPS/$(basename "$2")" ;;
+  esac
+}
+# One place per piece: when the installer package already put this bundle in
+# the place for everyone, the new build replaces that copy (sudo asks for the
+# password) instead of landing beside it in your home folder, where a host
+# would see two. --apps-dir still sends apps where you say.
+dest_for() {   # kind, bundle path
+  local sys; sys="$(system_dest "$1" "$2")"
+  if [ "$HOME_ONLY" = 0 ] && [ -e "$sys" ] && { [ "$1" != app ] || [ "$APPS_DIR_SET" = 0 ]; }; then
+    printf '%s\n' "$sys"
+  else
+    home_dest "$1" "$2"
+  fi
+}
+needs_admin() { case "$1" in "$SYS_PLUG"/*|"$SYS_APPS"/*) return 0 ;; *) return 1 ;; esac; }
+as_admin() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 
 fmt() { [ "$1" -gt 0 ] 2>/dev/null && date -r "$1" '+%Y-%m-%d %H:%M' || printf '%-16s' -; }
 
@@ -268,8 +297,11 @@ for a in "${SEL[@]}"; do
       printf 'skipped    %s  (%s is on %s, not its default branch: --any-branch)\n' "$label" "$dir" "${br%!}"; skipped=$((skipped + 1)); continue
     fi
     if [ "$DRY" = 1 ]; then printf 'would install %s → %s\n' "$label" "$dest"; continue; fi
-    mkdir -p "$(dirname "$dest")" && rm -rf "$dest" && ditto "$b" "$dest" \
-      && { printf 'installed  %s  (built %s)\n' "$label" "$(fmt "$when")"; ok=$((ok + 1)); [ "$k" != au ] || au_changed=1; } \
+    run=(); needs_admin "$dest" && run=(as_admin)
+    ${run[@]+"${run[@]}"} mkdir -p "$(dirname "$dest")" && ${run[@]+"${run[@]}"} rm -rf "$dest" && ${run[@]+"${run[@]}"} ditto "$b" "$dest" \
+      && { printf 'installed  %s  (built %s)%s\n' "$label" "$(fmt "$when")" "$(needs_admin "$dest" && echo ', over the copy for everyone')"; ok=$((ok + 1)); [ "$k" != au ] || au_changed=1
+           h="$(home_dest "$k" "$b")"
+           if needs_admin "$dest" && [ -e "$h" ]; then printf '           also installed for you only: %s (Uninstall MTILT Suite.command --duplicates --keep system)\n' "$h"; fi; } \
       || { printf 'FAILED     %s\n' "$label" >&2; failed=$((failed + 1)); }
   done <<<"$found"
 done
