@@ -29,21 +29,21 @@ set -uo pipefail
 # One row per piece (the name its bundles carry). Columns: piece | repo |
 # Mac artifact(s, first kept one wins) | Linux | Windows; - for none.
 PIECES='
-Consort            | Enkerli/mtilt-suite               | consort-macos                                                   | consort-linux                   | -
-Cushion            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | -                               | -
+Consort            | Enkerli/mtilt-suite               | consort-macos                                                   | consort-linux                   | consort-windows
+Cushion            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
 DrawnQurve         | Enkerli/DrawnQurve                | DrawnQurve-macOS-bundles,DrawnQurve-macOS                       | DrawnQurve-Linux                | DrawnQurve-Windows
 Flue               | Enkerli/Flue                      | Flue-macOS-bundles,Flue-macOS                                   | Flue-Linux                      | Flue-Windows
-GloriArp           | Enkerli/mtilt-suite               | gloriarp-macos                                                  | gloriarp-linux                  | -
+GloriArp           | Enkerli/mtilt-suite               | gloriarp-macos                                                  | gloriarp-linux                  | gloriarp-windows
 MIDIcurator        | Enkerli/midicurator-plugin        | midicurator-plugin-macOS-bundles,midicurator-plugin-macOS       | midicurator-plugin-Linux        | midicurator-plugin-Windows
 PitchFold          | Enkerli/PitchFold                 | PitchFold-macOS-bundles,PitchFold-macOS                         | PitchFold-Linux                 | PitchFold-Windows
 Progression Studio | Enkerli/progression-studio-plugin | progression-studio-plugin-macOS-bundles,progression-studio-plugin-macOS | progression-studio-plugin-Linux | progression-studio-plugin-Windows
 RND Companion      | Enkerli/rnd-companion             | rnd-companion-macOS-bundles,rnd-companion-macOS                 | rnd-companion-Linux             | rnd-companion-Windows
 Serpe              | Enkerli/rhythm_pattern_explorer   | rhythm_pattern_explorer-macOS-bundles,rhythm_pattern_explorer-macOS | rhythm_pattern_explorer-Linux | rhythm_pattern_explorer-Windows
 Suite Workspace    | Enkerli/workspace-plugin          | workspace-plugin-macOS-bundles,workspace-plugin-macOS           | workspace-plugin-Linux          | workspace-plugin-Windows
-TakePlayer         | Enkerli/mtilt-suite               | takeplayer-macos                                                | takeplayer-linux                | -
+TakePlayer         | Enkerli/mtilt-suite               | takeplayer-macos                                                | takeplayer-linux                | takeplayer-windows
 Twirl              | Enkerli/twirl-dpf                 | twirl-macos                                                     | twirl-linux                     | twirl-windows
 Vane               | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
-Vane FX            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | -                               | -
+Vane FX            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
 '
 
 die() { printf 'ci-builds: %s\n' "$*" >&2; exit 1; }
