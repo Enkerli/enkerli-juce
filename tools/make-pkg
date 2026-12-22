@@ -153,9 +153,62 @@ slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | s
 xml() { printf '%s' "$1" | sed 's/&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g;s/"/\&quot;/g'; }
 
 WORK="$(mktemp -d)"; trap 'rm -f "$LIST"; rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/stage" "$WORK/pkgs" "$WORK/scripts-au" "$WORK/resources" "$(dirname "$OUT")"
-printf '#!/bin/sh\n# New or changed Audio Units show up once macOS rescans them.\nkillall -9 AudioComponentRegistrar 2>/dev/null\nexit 0\n' > "$WORK/scripts-au/postinstall"
-chmod +x "$WORK/scripts-au/postinstall"
+mkdir -p "$WORK/stage" "$WORK/pkgs" "$WORK/scripts" "$WORK/resources" "$(dirname "$OUT")"
+: > "$WORK/system-paths"
+
+# One place per piece. Hosts load both ~/Library/Audio/Plug-Ins and
+# /Library/Audio/Plug-Ins (and Finder lists both Applications folders), so a
+# piece installed once for you and once for everyone is two copies, and the
+# host may show the older one (Alex, 2026-12-22: "installers keep bringing
+# extra copies"). Two rules keep each piece in one place:
+#   - Installing for everyone moves the copy of that same bundle in the home
+#     folder of the person at the screen to their Trash, and forgets its
+#     receipt: everyone's copy replaces it. (Each component's postinstall,
+#     one_place_script below.)
+#   - Install for me only is greyed out on Destination Select while any piece
+#     in this package is already installed for everyone (the domains check in
+#     the distribution): a copy for you would sit beside it, and only an
+#     administrator can take everyone's away. Install for everyone instead, or
+#     gather it for you first with Uninstall MTILT Suite.command.
+# mac-install (plug-ins built on this Mac) installs over a copy for everyone
+# when there is one, for the same reason.
+one_place_script() {   # installed path (as for everyone), receipt id, format
+  cat <<SH
+#!/bin/sh
+# MTILT Suite: keep $(basename "$1") in one place. Installing for everyone (as
+# root) moves the copy in the home folder of the person at the screen, if
+# there is one, to their Trash and forgets its receipt; installing for you
+# only (as you) has nothing to clear, since Installer offers it only when no
+# copy for everyone is there.
+REL='$1'
+ID='$2'
+FMT='$3'
+SH
+  cat <<'SH'
+if [ "$(id -u)" = 0 ]; then
+  who="$(stat -f%Su /dev/console 2>/dev/null)"
+  if [ -n "$who" ] && [ "$who" != root ]; then
+    home="$(dscl . -read "/Users/$who" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //')"
+    old="$home$REL"
+    if [ -d "$home" ] && [ -d "$old" ] && [ ! -L "$old" ]; then
+      id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$old/Contents/Info.plist" 2>/dev/null)"
+      case "$id" in
+        com.enkerli.*)
+          trash="$home/.Trash"; name="$(basename "$old")"; dest="$trash/$name"; i=2
+          while [ -e "$dest" ]; do dest="$trash/${name%.*} $i.${name##*.}"; i=$((i + 1)); done
+          sudo -u "$who" mkdir -p "$trash"
+          mv "$old" "$dest" && echo "MTILT Suite: moved the copy for you only, $old, to the Trash"
+          sudo -u "$who" pkgutil --volume "$home" --forget "$ID" >/dev/null 2>&1
+          ;;
+      esac
+    fi
+  fi
+fi
+# New or changed Audio Units show up once macOS rescans them.
+[ "$FMT" = au ] && killall -9 AudioComponentRegistrar 2>/dev/null
+exit 0
+SH
+}
 
 # ── Sign one bundle inside out ───────────────────────────────────────────
 KC=(); [ -n "$KEYCHAIN" ] && KC=(--keychain "$KEYCHAIN")
@@ -211,9 +264,11 @@ while IFS="$(printf '\t')" read -r piece fmt src; do
   plist="$WORK/$s.$fmt.plist"
   pkgbuild --analyze --root "$root" "$plist" >/dev/null
   i=0; while /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$plist" 2>/dev/null; do i=$((i+1)); done
-  scripts=(); [ "$fmt" = au ] && scripts=(--scripts "$WORK/scripts-au")
+  sdir="$WORK/scripts/$s.$fmt"; mkdir -p "$sdir"
+  one_place_script "$loc/$(basename "$src")" "$id" "$fmt" > "$sdir/postinstall"; chmod +x "$sdir/postinstall"
   pkgbuild --quiet --root "$root" --component-plist "$plist" --identifier "$id" --version "$VERSION" \
-           --install-location "$loc" ${scripts[@]+"${scripts[@]}"} "$WORK/pkgs/$s.$fmt.pkg"
+           --install-location "$loc" --scripts "$sdir" "$WORK/pkgs/$s.$fmt.pkg"
+  printf '%s\n' "$loc/$(basename "$src")" >> "$WORK/system-paths"
   printf '%s\t%s\t%s\t%s\n' "$piece" "$fmt" "$s" "$id" >> "$WORK/made"
 done < "$LIST"
 
@@ -240,6 +295,16 @@ else
   run_as() { "$@"; }
 fi
 [ -d "$home" ] || exit 0
+# One uninstaller: installing for everyone puts it in /Applications/MTILT Suite,
+# so a copy left in ~/Applications/MTILT Suite by an install for you goes to the Trash.
+if [ "$(id -u)" = 0 ] && [ -f "$home/Applications/MTILT Suite/Uninstall MTILT Suite.command" ]; then
+  trash="$home/.Trash"; dest="$trash/Uninstall MTILT Suite.command"; i=2
+  while [ -e "$dest" ]; do dest="$trash/Uninstall MTILT Suite $i.command"; i=$((i + 1)); done
+  run_as mkdir -p "$trash"
+  mv "$home/Applications/MTILT Suite/Uninstall MTILT Suite.command" "$dest"
+  rmdir "$home/Applications/MTILT Suite" 2>/dev/null
+  run_as pkgutil --volume "$home" --forget com.enkerli.suite.library >/dev/null 2>&1
+fi
 lib="$home/Library/Application Support/MTILT/Library"
 run_as mkdir -p "$lib/items" "$lib/changes" "$home/Music/MTILT/Takes"
 if [ ! -e "$lib/About this folder.txt" ]; then
@@ -283,10 +348,17 @@ The next page, Destination Select, asks where:
     Plug-ins in ~/Library/Audio/Plug-Ins (Components, VST3, CLAP),
     apps in ~/Applications, in your home folder. No password.
 
-Hosts (Logic, Bitwig, Live...) find both. Choose one and keep to it: a piece
-installed in both places is two copies, and a host may show the older one.
-If that happens, Uninstall MTILT Suite.command keeps the newest copy of each
-(type "duplicates"), or gathers every piece in the place you choose.
+Hosts (Logic, Bitwig, Live...) find both, so this installer keeps each piece
+in one place:
+  - Installing for all users moves any copy of the same piece and format
+    that was installed for you only to your Trash.
+  - Install for me only is greyed out while a piece in this installer is
+    already installed for all users: install for all users instead, or first
+    move it to your home folder with Uninstall MTILT Suite.command (type
+    "gather for me").
+Copies from before this installer can still be in both places:
+Uninstall MTILT Suite.command keeps the newest copy of each (type
+"duplicates"), or gathers every piece in the place you choose.
 
 Customize lets you leave out pieces or formats. Rescan plug-ins in your host,
 or restart it, to see changes.
@@ -309,7 +381,12 @@ TXT
   printf '<?xml version="1.0" encoding="utf-8"?>\n<installer-gui-script minSpecVersion="2">\n'
   printf '  <title>%s</title>\n' "$(xml "$TITLE")"
   printf '  <options customize="always" require-scripts="false" hostArchitectures="%s"/>\n' "$ARCHS"
-  printf '  <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="true"/>\n'
+  # For me only only while nothing in this package is installed for everyone (one place per piece, above).
+  printf '  <script><![CDATA[\nfunction noCopyForEveryone() {\n  var p = [\n'
+  sed 's/\\/\\\\/g; s/"/\\"/g; s/.*/    "&",/' "$WORK/system-paths"
+  printf '    "/Applications/MTILT Suite/Uninstall MTILT Suite.command"\n  ];\n'
+  printf '  for (var i = 0; i < p.length; i++) { if (system.files.fileExistsAtPath(p[i])) return false; }\n  return true;\n}\n]]></script>\n'
+  printf '  <domains enable_anywhere="false" enable_currentUserHome="noCopyForEveryone()" enable_localSystem="true"/>\n'
   printf '  <allowed-os-versions><os-version min="11.0"/></allowed-os-versions>\n'
   printf '  <readme file="readme.txt" mime-type="text/plain"/>\n'
   printf '  <choices-outline>\n    <line choice="library"/>\n'
