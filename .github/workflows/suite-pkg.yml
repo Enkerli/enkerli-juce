@@ -157,9 +157,10 @@ jobs:
 
       # One package is installed on the runner and taken off again, end to end: the
       # library component, the uninstaller it puts in the MTILT Suite folder,
-      # both places (for everyone with sudo, for me only without), the duplicate
-      # that makes, and mac-uninstall cleaning it up, gathering it in one place
-      # and removing the rest.
+      # both places (for me only without sudo, then for everyone, which replaces
+      # my copy), for me only refused once everyone has Flue, then a copy made
+      # by hand and mac-uninstall cleaning it up, gathering it in one place and
+      # removing the rest.
       # MTILT_TRASH stands in for Finder, which a runner can't drive.
       - name: Install and uninstall (Flue)
         if: steps.fetch.outputs.ok == 'true' && matrix.piece == 'Flue'
@@ -171,19 +172,43 @@ jobs:
           grep -q 'enable_currentUserHome="true"' "$RUNNER_TEMP/x/Distribution" || { echo "no 'for me only' choice"; exit 1; }
           grep -q 'enable_localSystem="true"' "$RUNNER_TEMP/x/Distribution" || { echo "no 'for everyone' choice"; exit 1; }
 
-          # For everyone.
-          sudo installer -pkg "dist/$PIECE.pkg" -target /
+          grep -q 'enable_currentUserHome="noCopyForEveryone()"' "$RUNNER_TEMP/x/Distribution" || { echo "for me only isn't guarded"; exit 1; }
           u="/Applications/MTILT Suite/Uninstall MTILT Suite.command"
-          test -x "$u" || { echo "no uninstaller at $u"; exit 1; }
-          pkgutil --pkgs | grep com.enkerli.suite
-          "$u" --list | tee "$RUNNER_TEMP/list.txt"
-          grep -q "Flue  *for everyone" "$RUNNER_TEMP/list.txt" || { echo "the uninstaller doesn't see Flue for everyone"; exit 1; }
+          hu="$HOME/Applications/MTILT Suite/Uninstall MTILT Suite.command"
 
-          # For me only: a second copy, in the home folder, no sudo.
+          # For me only first: nothing is installed for everyone yet, so it is offered.
           installer -pkg "dist/$PIECE.pkg" -target CurrentUserHomeDirectory
           ls "$HOME/Library/Audio/Plug-Ins/"*/Flue.* > /dev/null
-          test -x "$HOME/Applications/MTILT Suite/Uninstall MTILT Suite.command"
+          test -x "$hu" || { echo "no uninstaller at $hu"; exit 1; }
           grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --volume "$HOME" --pkgs)" || { echo "no receipts for me only"; exit 1; }
+
+          # Then for everyone: everyone's copy replaces mine (one place per piece).
+          sudo installer -pkg "dist/$PIECE.pkg" -target /
+          test -x "$u" || { echo "no uninstaller at $u"; exit 1; }
+          pkgutil --pkgs | grep com.enkerli.suite
+          if [ "$(stat -f%Su /dev/console)" = "$(id -un)" ]; then
+            ! ls "$HOME/Library/Audio/Plug-Ins/"*/Flue.* "$HOME/Applications/Flue.app" 2>/dev/null || { echo "my Flue is still there after installing for everyone"; exit 1; }
+            ls "$HOME/.Trash" | grep -q "^Flue\." || { echo "my Flue isn't in my Trash"; exit 1; }
+            [ ! -e "$hu" ] || { echo "my uninstaller is still there"; exit 1; }
+            ! grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --volume "$HOME" --pkgs)" || { echo "my receipts are still there"; exit 1; }
+          else
+            echo "::notice::the console belongs to $(stat -f%Su /dev/console), not $(id -un): the move of my copy can't be checked here"
+          fi
+          "$u" --list | tee "$RUNNER_TEMP/list.txt"
+          grep -q "Flue  *for everyone" "$RUNNER_TEMP/list.txt" || { echo "the uninstaller doesn't see Flue for everyone"; exit 1; }
+          ! grep -q "Installed twice" "$RUNNER_TEMP/list.txt" || { echo "installed twice after installing for everyone"; exit 1; }
+
+          # For me only is now refused: Flue is installed for everyone.
+          if installer -pkg "dist/$PIECE.pkg" -target CurrentUserHomeDirectory; then
+            echo "installing for me only went ahead beside the copy for everyone"; exit 1
+          fi
+
+          # A second copy the package didn't make (mac-install, an older package):
+          # the uninstaller still finds it and tidies up.
+          for f in "/Library/Audio/Plug-Ins/"*/Flue.*; do
+            d="$HOME/Library/Audio/Plug-Ins/$(basename "$(dirname "$f")")"; mkdir -p "$d"; ditto "$f" "$d/$(basename "$f")"
+          done
+          mkdir -p "$HOME/Applications"; ditto /Applications/Flue.app "$HOME/Applications/Flue.app"
           "$u" --list | tee "$RUNNER_TEMP/both.txt"
           grep -q "Flue  *for you only" "$RUNNER_TEMP/both.txt" || { echo "the uninstaller doesn't see Flue for me only"; exit 1; }
           grep -q "Installed twice" "$RUNNER_TEMP/both.txt" || { echo "the duplicate isn't flagged"; exit 1; }
