@@ -1,0 +1,47 @@
+# Keeps www.mtilt.ca/downloads/ in step with every piece's main branch, so a
+# merge in any piece's repo reaches the installers and the downloads page with
+# no manual run. GitHub can't wake a workflow here from a run in another repo
+# without a personal token in each piece's repo, so this looks every quarter
+# of an hour instead (GitHub may start a scheduled run some minutes late) and
+# runs what is due: the installer workflows for the pieces with a newer build
+# (and the whole suite), a second try for jobs GitHub never gave a runner, and
+# the publish. tools/sync-installers has the rules.
+#
+# Run it now from the Actions tab or with
+# `gh workflow run sync-installers.yml -R Enkerli/enkerli-juce`.
+# Off main (a push to a branch that changes it) it only says what it would do.
+name: Installers (keep in sync)
+
+on:
+  schedule:
+    - cron: '4,19,34,49 * * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - tools/sync-installers
+      - .github/workflows/sync-installers.yml
+
+permissions:
+  contents: read
+  actions: write   # to start the installer and publish workflows, and re-run stranded jobs
+
+# One look at a time, so two can't start the same run twice.
+concurrency:
+  group: sync-installers
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      - name: Start what is due
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            python3 -I tools/sync-installers
+          else
+            python3 -I tools/sync-installers --dry-run
+          fi

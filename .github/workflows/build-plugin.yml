@@ -317,7 +317,10 @@ jobs:
         with:
           name: ${{ github.event.repository.name }}-${{ matrix.name }}
           if-no-files-found: warn
-          retention-days: 14
+          # main's builds feed the installers (enkerli-juce tools/ci-builds), which
+          # sync-installers refreshes every 20 days: they are kept long enough for
+          # that even when a piece goes quiet. Other branches' builds go sooner.
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
           path: |
             plugin/build/**/*_artefacts/**/*.vst3
             plugin/build/**/*_artefacts/**/*.component
@@ -356,5 +359,5 @@ jobs:
         with:
           name: ${{ github.event.repository.name }}-macOS-bundles
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}   # as above
           path: mac-bundles/*.zip

@@ -28,12 +28,14 @@ post or the landing page keeps pointing at the newest build. The build number
 is in latest.json, on index.html, and inside each installer.
 
     downloads-site IN OUT [--names NAMES.json] [--build PLATFORM=VERSION ...]
-                         [--base URL]
+                         [--build-of ARTIFACT=VERSION ...] [--base URL]
 
 IN holds one folder per artifact, as `gh run download` leaves them:
 <slug>-mac-pkg/, <slug>-linux/, <slug>-windows/. NAMES.json maps a slug to the
 piece's name as people read it ({"vane-fx": "Vane FX"}); without it a slug is
-title-cased. OUT is written fresh (it must not exist, or be empty).
+title-cased. --build gives a platform's build number; --build-of gives one
+artifact's, for a folder put together from several runs (an installer run can
+build only the pieces that changed), and wins over --build. OUT is written fresh (it must not exist, or be empty).
 
 Run the tests with: python3 -I tools/downloads-site --self-test
 """
@@ -140,7 +142,8 @@ def human_size(n: int) -> str:
 
 
 def build(inp: Path, out: Path, names: dict[str, str], builds: dict[str, str], base: str,
-          now: datetime | None = None) -> dict:
+          now: datetime | None = None, build_of: dict[str, str] | None = None) -> dict:
+    build_of = build_of or {}
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"downloads-site: {out} is not empty")
     out.mkdir(parents=True, exist_ok=True)
@@ -170,7 +173,7 @@ def build(inp: Path, out: Path, names: dict[str, str], builds: dict[str, str], b
                 "path": rel,
                 "bytes": dest.stat().st_size,
                 "sha256": digest,
-                "build": builds.get(plat, ""),
+                "build": build_of.get(folder.name) or builds.get(plat, ""),
                 "from": src.name,
             })
         if (folder / "SOURCES.txt").is_file():
@@ -408,7 +411,8 @@ def self_test() -> None:
         out = t / "out"
         m = build(inp, out, {"vane-fx": "Vane FX", "mtilt-suite": "MTILT Suite"},
                   {"mac": "2026.12.19.5", "linux": "2026.12.19.7"}, "https://www.mtilt.ca/downloads/",
-                  now=datetime(2026, 12, 20, tzinfo=timezone.utc))
+                  now=datetime(2026, 12, 20, tzinfo=timezone.utc),
+                  build_of={"flue-windows": "2026.12.18.3"})
         paths = [f["path"] for f in m["files"]]
         assert paths[0] == "mac/mtilt-suite.pkg", paths            # the whole suite first
         assert "linux/flue_amd64.deb" in paths                      # version gone from the name
@@ -424,6 +428,9 @@ def self_test() -> None:
         assert vfx["piece"] == "Vane FX" and vfx["build"] == "2026.12.19.5"
         flue = next(f for f in m["files"] if f["slug"] == "flue")
         assert flue["piece"] == "Flue"                               # title-cased without a name
+        fwin = next(f for f in m["files"] if f["slug"] == "flue" and f["platform"] == "windows")
+        assert fwin["build"] == "2026.12.18.3"                       # one artifact's own build wins
+        assert next(f for f in m["files"] if f["slug"] == "flue" and f["platform"] == "linux")["build"] == "2026.12.19.7"
         sums = (out / "SHA256SUMS.txt").read_text()
         assert f"{hashlib.sha256(b'flue-exe').hexdigest()}  windows/flue-windows-x64-setup.exe" in sums
         page = (out / "index.html").read_text()
@@ -478,6 +485,7 @@ def main() -> None:
     ap.add_argument("out", type=Path)
     ap.add_argument("--names", type=Path, help="JSON object: slug -> piece name")
     ap.add_argument("--build", action="append", default=[], metavar="PLATFORM=VERSION")
+    ap.add_argument("--build-of", action="append", default=[], metavar="ARTIFACT=VERSION")
     ap.add_argument("--base", default="https://www.mtilt.ca/downloads/")
     a = ap.parse_args()
     names = json.loads(a.names.read_text()) if a.names else {}
@@ -487,7 +495,8 @@ def main() -> None:
         if k not in PLATFORMS:
             ap.error(f"--build {b}: platform is one of {', '.join(PLATFORMS)}")
         builds[k] = v
-    m = build(a.inp, a.out, names, builds, a.base)
+    build_of = dict(b.partition("=")[::2] for b in a.build_of)
+    m = build(a.inp, a.out, names, builds, a.base, build_of=build_of)
     total = sum(f["bytes"] for f in m["files"])
     print(f"downloads-site: {len(m['files'])} installers, {human_size(total)}, in {a.out}")
 

@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""sync-installers: keep the downloads on https://www.mtilt.ca in step with
+every piece's main branch, with nobody pressing a button.
+
+Why this exists. Each piece builds in its own repo (Flue, Vane, twirl-dpf,
+mtilt-suite's Consort, GloriArp and Take Player, ...), and a merge there makes
+a new build. The installer workflows here (suite-pkg.yml for the Mac,
+installers-linux-windows.yml for Linux and Windows) only ran when a tool of
+theirs changed in this repo, so a piece's merge reached nobody until someone
+ran them by hand. A workflow in one repo can't be woken by a run in another
+without a personal token in every piece's repo, so instead this looks every
+quarter of an hour (sync-installers.yml) and does what is due:
+
+  1. A run that is still going: leave that workflow alone this time.
+  2. Jobs GitHub never gave a runner ("The job was not acquired by Runner",
+     macOS capacity, 2026-12-22): ask GitHub to run those jobs again, once.
+  3. A piece whose newest main build is newer than the installer run that
+     last packaged it, that has no installer yet, or whose installer is more
+     than REFRESH_DAYS old (artifacts expire after 30 days): run that
+     installer workflow for just those pieces, plus the whole MTILT Suite.
+  4. Installers newer than the last publish: run publish-downloads.yml, which
+     puts them on www.mtilt.ca (mtilt-suite's refresh-downloads.yml then
+     redeploys the landing page's Download section).
+
+    sync-installers [--dry-run] [--refresh-days N]
+
+--dry-run says what it would do and does nothing; the workflow uses it off
+main, so a branch can show its decisions without touching anything.
+Needs gh, with GH_TOKEN allowed to read and run Actions, and GITHUB_REPOSITORY.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "Enkerli/enkerli-juce")
+HERE = Path(__file__).resolve().parent
+SUITE = "MTILT Suite"
+
+# workflow file -> {platform: artifact suffix}
+WORKFLOWS = {
+    "suite-pkg.yml": {"mac": "mac-pkg"},
+    "installers-linux-windows.yml": {"linux": "linux", "windows": "windows"},
+}
+PUBLISH = "publish-downloads.yml"
+BUSY = {"queued", "in_progress", "waiting", "pending", "requested"}
+
+log_lines: list[str] = []
+
+
+def say(msg: str) -> None:
+    print(msg)
+    log_lines.append(msg)
+
+
+def gh(*args: str, inp: str | None = None) -> str:
+    r = subprocess.run(["gh", *args], capture_output=True, text=True, input=inp)
+    if r.returncode != 0:
+        raise SystemExit(f"sync-installers: gh {' '.join(args)}: {r.stderr.strip()}")
+    return r.stdout
+
+
+def api(path: str) -> dict:
+    return json.loads(gh("api", path))
+
+
+def slug(piece: str) -> str:
+    """The artifact slug the installer workflows give a piece (their tr/sed)."""
+    return re.sub(r"[^a-z0-9]+", "-", piece.lower()).strip("-")
+
+
+def runs_of(wf: str) -> list[dict]:
+    return api(f"repos/{REPO}/actions/workflows/{wf}/runs?branch=main&per_page=50")["workflow_runs"]
+
+
+def our_artifacts() -> dict[str, dict]:
+    """Newest unexpired artifact by name from runs on main: name -> artifact."""
+    best: dict[str, dict] = {}
+    for page in range(1, 8):
+        arts = api(f"repos/{REPO}/actions/artifacts?per_page=100&page={page}")["artifacts"]
+        for a in arts:
+            if a.get("expired") or (a.get("workflow_run") or {}).get("head_branch") != "main":
+                continue
+            if a["name"] not in best or a["created_at"] > best[a["name"]]["created_at"]:
+                best[a["name"]] = a
+        if len(arts) < 100:
+            break
+    return best
+
+
+def stamps(platform: str) -> dict[str, str]:
+    """piece -> creation time of its newest main build ('' when none is kept)."""
+    out = subprocess.run([str(HERE / "ci-builds"), "--stamps", "--platform", platform],
+                         capture_output=True, text=True, check=True).stdout
+    res = {}
+    for line in out.splitlines():
+        f = line.split("\t")
+        if f and f[0]:
+            res[f[0]] = f[1] if len(f) > 1 else ""
+    return res
+
+
+def stranded(run: dict) -> bool:
+    """A failed or cancelled run with a job that never got a runner (no steps ran)."""
+    jobs = api(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+    return any(j["conclusion"] in ("cancelled", "failure") and not j.get("steps") for j in jobs)
+
+
+# The installer workflows name each run after what it builds (run-name):
+# "... for every piece" or "... for ["Flue", "Vane"]". Runs from before that
+# carry another title and built every piece.
+TITLE_RE = re.compile(r" for (\[.*\])$")
+
+
+def included(run: dict) -> list[str] | None:
+    """The pieces a run built, the suite included; None for every piece."""
+    m = TITLE_RE.search(run.get("display_title") or "")
+    if not m:
+        return None
+    try:
+        return [*json.loads(m.group(1)), SUITE]
+    except ValueError:
+        return None
+
+
+def iso(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Run the installer and publish workflows when they are due.")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--refresh-days", type=int, default=20)
+    a = ap.parse_args()
+    now = datetime.now(timezone.utc)
+    stale_before = iso(now - timedelta(days=a.refresh_days))
+    act = "would" if a.dry_run else "will"
+
+    arts = our_artifacts()
+    all_runs = {wf: runs_of(wf) for wf in WORKFLOWS}
+    run_created = {r["id"]: r["created_at"] for rs in all_runs.values() for r in rs}
+    dispatched = False
+
+    for wf, plats in WORKFLOWS.items():
+        runs = all_runs[wf]
+        if any(r["status"] in BUSY for r in runs):
+            say(f"{wf}: a run is still going; looking again next time")
+            continue
+        if runs:
+            newest = runs[0]
+            if newest["conclusion"] in ("failure", "cancelled") and newest["run_attempt"] == 1 and stranded(newest):
+                say(f"{wf}: run {newest['id']} had jobs GitHub never gave a runner; {act} run them again")
+                if not a.dry_run:
+                    gh("api", "-X", "POST", f"repos/{REPO}/actions/runs/{newest['id']}/rerun-failed-jobs")
+                dispatched = True
+                continue
+
+        # When each piece was last tried: the newest finished run that included
+        # it. A run that failed for a piece isn't run again for the same build,
+        # only for a newer one, or a day later.
+        tried: dict[str, str] = {}
+        for r in runs:
+            if r["status"] != "completed" or r["conclusion"] == "skipped":
+                continue
+            inc = included(r)
+            for piece in (inc if inc is not None else ["*"]):
+                tried.setdefault(piece, r["created_at"])
+        day_ago = iso(now - timedelta(days=1))
+
+        def last_try(piece: str) -> str:
+            return max(tried.get(piece, ""), tried.get("*", ""))
+
+        due: dict[str, str] = {}
+        pieces_with_builds: set[str] = set()
+        for plat, suffix in plats.items():
+            st = stamps(plat)
+            say(f"{wf}: {sum(1 for v in st.values() if v)} of {len(st)} pieces have a {plat} build on main")
+            for piece, built in st.items():
+                if not built:
+                    continue
+                pieces_with_builds.add(piece)
+                t = last_try(piece)
+                art = arts.get(f"{slug(piece)}-{suffix}")
+                if art is None:
+                    if built > t or t < day_ago:
+                        due.setdefault(piece, f"no {plat} installer kept")
+                    continue
+                packaged = run_created.get(art["workflow_run"]["id"], art["created_at"])
+                if built > packaged and built > t:
+                    due.setdefault(piece, f"new {plat} build {built}")
+                elif art["created_at"] < stale_before and t < day_ago:
+                    due.setdefault(piece, f"{plat} installer older than {a.refresh_days} days")
+            suite = arts.get(f"mtilt-suite-{suffix}")
+            t = last_try(SUITE)
+            if suite is None and t < day_ago:
+                due.setdefault(SUITE, f"no {plat} installer kept")
+            elif suite is not None and suite["created_at"] < stale_before and t < day_ago:
+                due.setdefault(SUITE, f"{plat} installer older than {a.refresh_days} days")
+
+        if not due:
+            say(f"{wf}: every installer is up to date")
+            continue
+        for piece, why in sorted(due.items()):
+            say(f"{wf}:   {piece}: {why}")
+        # All of them (or only the suite, which needs every piece anyway) is a plain full run.
+        pieces = sorted(p for p in due if p != SUITE)
+        full = not pieces or set(pieces) >= pieces_with_builds
+        inputs = "" if full else json.dumps(pieces)
+        say(f"{wf}: {act} run it for {'every piece' if full else ', '.join(pieces) + ' and the whole suite'}")
+        if not a.dry_run:
+            gh("api", "-X", "POST", f"repos/{REPO}/actions/workflows/{wf}/dispatches",
+               "-f", "ref=main", "-f", f"inputs[pieces]={inputs}")
+        dispatched = True
+
+    # Publish when an installer run finished after the last publish started. A
+    # publish that failed (the host was down) is tried again after an hour, not
+    # every quarter.
+    pubs = runs_of(PUBLISH)
+    if any(r["status"] in BUSY for r in pubs):
+        say(f"{PUBLISH}: a publish is still going")
+    else:
+        done = [r["updated_at"] for rs in all_runs.values() for r in rs
+                if r["status"] == "completed" and r["conclusion"] in ("success", "failure")]
+        newest_build = max(done, default="")
+        ok = [r["created_at"] for r in pubs if r["conclusion"] == "success"]
+        last_ok = max(ok, default="")
+        failed = [r["created_at"] for r in pubs if r["conclusion"] == "failure"]
+        last_fail = max(failed, default="")
+        if newest_build and newest_build > last_ok:
+            if last_fail > newest_build and last_fail > iso(now - timedelta(hours=1)):
+                say(f"{PUBLISH}: the last publish failed less than an hour ago; trying again later")
+            else:
+                say(f"{PUBLISH}: installers finished {newest_build}, after the last publish ({last_ok or 'none'}); {act} publish")
+                if not a.dry_run:
+                    gh("api", "-X", "POST", f"repos/{REPO}/actions/workflows/{PUBLISH}/dispatches", "-f", "ref=main")
+        else:
+            say(f"{PUBLISH}: the site has the newest installers")
+
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write(("### What was due (dry run)\n\n" if a.dry_run else "### What was due\n\n")
+                    + "".join(f"- {l}\n" for l in log_lines))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

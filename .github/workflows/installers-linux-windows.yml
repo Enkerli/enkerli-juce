@@ -16,10 +16,16 @@
 # for example `-f piece_branches="Enkerli/twirl-dpf=windows-build"`; only
 # main's runs are published (publish-downloads.yml).
 name: Installers (Linux, Windows)
+# sync-installers reads this title to know which pieces a run built.
+run-name: ${{ inputs.pieces != '' && inputs.pieces != null && format('Linux and Windows installers for {0}', inputs.pieces) || 'Linux and Windows installers for every piece' }}
 
 on:
   workflow_dispatch:
     inputs:
+      pieces:
+        description: 'Only these pieces, as a JSON array (["Flue", "Vane"]); the whole suite is always built. Empty for every piece.'
+        required: false
+        default: ''
       piece_branches:
         description: 'Builds from other branches than main, as "owner/repo=branch ..." (tools/ci-builds, CI_BUILDS_BRANCHES)'
         required: false
@@ -38,6 +44,11 @@ permissions:
   contents: read
   actions: read
 
+# One run at a time per branch; a second waits instead of racing the first.
+concurrency:
+  group: installers-linux-windows-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -47,10 +58,15 @@ jobs:
       version: ${{ steps.list.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      # The whole suite first, then every piece, or the ones asked for.
       - id: list
+        env:
+          WANT: ${{ inputs.pieces }}
         run: |
-          echo "linux=$(tools/ci-builds --list --platform linux | jq -c '["MTILT Suite"] + .')" >> "$GITHUB_OUTPUT"
-          echo "windows=$(tools/ci-builds --list --platform windows | jq -c '["MTILT Suite"] + .')" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          pick='["MTILT Suite"] + (if $want == "" then . else ($want | fromjson) as $w | map(select(. as $p | $w | index($p))) end)'
+          echo "linux=$(tools/ci-builds --list --platform linux | jq -c --arg want "${WANT:-}" "$pick")" >> "$GITHUB_OUTPUT"
+          echo "windows=$(tools/ci-builds --list --platform windows | jq -c --arg want "${WANT:-}" "$pick")" >> "$GITHUB_OUTPUT"
           echo "version=$(date -u +%Y.%m.%d).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
       - name: Uninstaller tests (fake plug-ins)
         run: tools/tests/linux-uninstall.sh
