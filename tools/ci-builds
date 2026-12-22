@@ -25,7 +25,7 @@
 # the piece out with --only. The default platform is mac.
 #
 # Each artifact lands in DIR/<artifact>, zips inside it unpacked (the Mac
-# ones are ditto zips that keep modes). CI keeps these for 14 days: a piece
+# ones are ditto zips that keep modes). CI keeps main's for 90 days (other branches' for 14): a piece
 # with nothing left is skipped and named, and the exit status stays 0 so a
 # CI job can decide what that means. DIR/SOURCES.txt records which run and
 # commit each artifact came from.

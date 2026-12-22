@@ -83,7 +83,7 @@ jobs:
       HAS_NOTARY: ${{ secrets.NOTARY_KEY_P8 != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
-      # A piece whose builds CI no longer keeps (14 days) is skipped with a
+      # A piece whose builds CI no longer keeps (90 days on main) is skipped with a
       # warning rather than failing the run; a new run of its repo brings it back.
       - name: Fetch the Mac builds
         id: fetch
