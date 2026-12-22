@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sync-installers: keep the downloads on https://www.mtilt.ca in step with
+"""sync-installers: keep the downloads on https://mtilt.ca in step with
 every piece's main branch, with nobody pressing a button.
 
 Why this exists. Each piece builds in its own repo (Flue, Vane, twirl-dpf,
@@ -20,7 +20,7 @@ quarter of an hour (sync-installers.yml) and does what is due:
      than REFRESH_DAYS old (artifacts expire after 30 days): run that
      installer workflow for just those pieces, plus the whole MTILT Suite.
   4. Installers newer than the last publish: run publish-downloads.yml, which
-     puts them on www.mtilt.ca (mtilt-suite's refresh-downloads.yml then
+     puts them on mtilt.ca (mtilt-suite's refresh-downloads.yml then
      redeploys the landing page's Download section).
 
     sync-installers [--dry-run] [--refresh-days N]
