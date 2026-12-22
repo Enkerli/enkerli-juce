@@ -169,7 +169,6 @@ jobs:
           tools/tests/mac-uninstall.sh   # the same tests as on Linux, with macOS's bash 3.2, stat and date
           pkgutil --expand "dist/$PIECE.pkg" "$RUNNER_TEMP/x"
           test -d "$RUNNER_TEMP/x/library.pkg" || { echo "no library component in the package"; exit 1; }
-          grep -q 'enable_currentUserHome="true"' "$RUNNER_TEMP/x/Distribution" || { echo "no 'for me only' choice"; exit 1; }
           grep -q 'enable_localSystem="true"' "$RUNNER_TEMP/x/Distribution" || { echo "no 'for everyone' choice"; exit 1; }
 
           grep -q 'enable_currentUserHome="noCopyForEveryone()"' "$RUNNER_TEMP/x/Distribution" || { echo "for me only isn't guarded"; exit 1; }
