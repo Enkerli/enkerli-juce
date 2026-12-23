@@ -172,7 +172,7 @@ version_newer() {   # a b → 0 when version a is newer than b (both set, differ
 # check the two lists agree), and the ones built only on Alex's Mac.
 KNOWN=("Consort" "Cushion" "DrawnQurve" "Fieldwork" "Flue" "GloriArp" "MIDIcurator" "PitchFold"
        "Progression Studio" "RND Companion" "Serpe" "Suite Workspace" "TakePlayer"
-       "Twirl" "Vane" "Vane FX"
+       "Trace" "Twirl" "Vane" "Vane FX"
        "Frankensax" "Frankensax FX")
 RETIRED=("Consort Next")
 kind_of() {   # bundle name → piece, retired, test or other

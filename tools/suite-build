@@ -13,7 +13,7 @@
 #   suite-build --status [repo[,repo...]]
 #
 # <repo> is a manifest alias below (midicurator, proggenie, pitchfold, vane,
-# cushion, serpe, drawnqurve, workspace, rnd, flue, consort, gloriarp, takeplayer, fieldwork, twirl — `--list`, plus
+# cushion, serpe, drawnqurve, workspace, rnd, flue, consort, gloriarp, takeplayer, fieldwork, trace, twirl — `--list`, plus
 # any from suite-build.local, below), a COMMA-separated list of aliases (e.g.
 # `drawnqurve,serpe,proggenie` — no spaces), or "all". A list of 2+ aliases
 # gets the same keep-going-and-summarize behavior as "all", just scoped to
@@ -103,7 +103,7 @@
 # checkout won't always have every sibling yet — then prints a pass/fail
 # summary and exits non-zero if anything failed.
 #
-# Seven plug-ins (MIDIcurator, Progression Studio, Flue, Consort, GloriArp, Take Player, Fieldwork) commit their
+# Eight plug-ins (MIDIcurator, Progression Studio, Flue, Consort, GloriArp, Take Player, Fieldwork, Trace) commit their
 # WebUI bundle instead of building it live — the trap that shipped GloriArp two
 # weeks stale twice in July 2026. This script ALWAYS regenerates it first for
 # those, every invocation, so that trap can't recur through this entry point.
@@ -119,8 +119,8 @@
 # also IPAD (the device) and IOS_TEAM (the signing team, as for the others).
 # Twirl (twirl-dpf), Consort (music-suite/plugins/consort-dpf), GloriArp
 # (music-suite/plugins/gloriarp-dpf), the Take Player
-# (music-suite/plugins/takeplayer-dpf) and Fieldwork (music-suite/plugins/fieldwork-dpf),
-# DPF plug-ins, are five: their
+# (music-suite/plugins/takeplayer-dpf), Fieldwork (music-suite/plugins/fieldwork-dpf) and Trace
+# (music-suite/plugins/trace-dpf), DPF plug-ins, are six: their
 # apple/build.sh use clap-wrapper. (Consort was a JUCE
 # plug-in in music-suite/plugins/arranger until 2026-12-07; the DPF build took
 # over its identity, aumi Arrg, and the JUCE build was retired.)
@@ -231,10 +231,11 @@ plugin_spec() {
     gloriarp)    printf '%s\n' "music-suite/plugins/gloriarp-dpf|script|GlAr|GloriArp|GloriArp|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     takeplayer)  printf '%s\n' "music-suite/plugins/takeplayer-dpf|script|TkPl|TakePlayer|TakePlayer|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     fieldwork)   printf '%s\n' "music-suite/plugins/fieldwork-dpf|script|Fldw|Fieldwork|Fieldwork|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
+    trace)       printf '%s\n' "music-suite/plugins/trace-dpf|script|Trce|Trace|Trace|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     *) declare -F local_plugin_spec >/dev/null && local_plugin_spec "$1" || return 1 ;;
   esac
 }
-ORDER=(midicurator proggenie pitchfold vane cushion serpe drawnqurve workspace rnd flue consort gloriarp takeplayer fieldwork twirl)
+ORDER=(midicurator proggenie pitchfold vane cushion serpe drawnqurve workspace rnd flue consort gloriarp takeplayer fieldwork trace twirl)
 LOCAL_ORDER=()
 if [ -f "$SUITE_ROOT/suite-build.local" ]; then
   # shellcheck source=/dev/null
