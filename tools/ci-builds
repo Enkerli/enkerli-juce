@@ -47,6 +47,7 @@ RND Companion      | Enkerli/rnd-companion             | rnd-companion-macOS-bun
 Serpe              | Enkerli/rhythm_pattern_explorer   | rhythm_pattern_explorer-macOS-bundles,rhythm_pattern_explorer-macOS | rhythm_pattern_explorer-Linux | rhythm_pattern_explorer-Windows
 Suite Workspace    | Enkerli/workspace-plugin          | workspace-plugin-macOS-bundles,workspace-plugin-macOS           | workspace-plugin-Linux          | workspace-plugin-Windows
 TakePlayer         | Enkerli/mtilt-suite               | takeplayer-macos                                                | takeplayer-linux                | takeplayer-windows
+Trace              | Enkerli/mtilt-suite               | trace-macos                                                     | trace-linux                     | trace-windows
 Twirl              | Enkerli/twirl-dpf                 | twirl-macos                                                     | twirl-linux                     | twirl-windows
 Vane               | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
 Vane FX            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
