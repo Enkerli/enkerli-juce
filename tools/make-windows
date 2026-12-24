@@ -59,6 +59,7 @@
 # Unsigned for now: Windows SmartScreen shows "Windows protected your PC"
 # until the installer is signed (More info, then Run anyway).
 set -euo pipefail
+TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 RETIRED=("Consort Next")
 die() { printf 'make-windows: %s\n' "$*" >&2; exit 1; }
@@ -110,7 +111,7 @@ wanted() {
 }
 
 # ── Find the builds: piece<TAB>format<TAB>path ────────────────────────────
-LIST="$(mktemp)"; trap 'rm -f "$LIST" "$LIST.plug" "$LIST.app"' EXIT
+LIST="$(mktemp)"; trap 'rm -f "$LIST" "$LIST.plug" "$LIST.app" "$LIST.licences.txt"' EXIT
 # Inno Setup reads source paths from the .iss's folder, so make them absolute.
 for i in "${!DIRS[@]}"; do
   [ -d "${DIRS[$i]}" ] || die "no folder ${DIRS[$i]}"
@@ -145,6 +146,14 @@ else base="$(slug "$TITLE")"; appid="com.enkerli.suite.$base"; fi
 name="$base-$VERSION-windows-x64-setup"
 ISS="$OUT/$base.iss"
 q() { printf '%s' "$1" | sed 's/"/""/g'; }   # Inno strings double their quotes
+
+# ── The licences and third-party notices of what this installer holds ─────
+# (tools/third-party/make-notices): into the Enkerli folder by the setup.exe,
+# and into the portable .zip as LICENCES.txt.
+NOTICES="$LIST.licences.txt"
+NOTICE_PIECES=()
+while IFS= read -r p; do NOTICE_PIECES+=("$(display "$p")"); done < <(cut -f1 "$LIST" | awk '!s[$0]++')
+"$TOOLS/third-party/make-notices" "$NOTICES" "${NOTICE_PIECES[@]}" >/dev/null || die "make-notices failed"
 
 # ── The Microsoft C++ runtime (MSVCP140, VCRUNTIME140…) the builds load ───
 # Apps get its DLLs beside them, which needs no install; plug-ins load in a
@@ -277,6 +286,7 @@ ISS
         done ;;
     esac
   done < "$LIST"
+  printf 'Source: "%s"; DestDir: "{autopf}\\Enkerli"; DestName: "Licences and notices.txt"; Flags: ignoreversion\n' "$(q "$(winpath "$NOTICES")")"
   if [ -n "$VCEXE" ]; then
     printf 'Source: "%s"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: IsAdminInstallMode and VCRedistNeeded\n' "$(q "$(winpath "$VCEXE")")"
   fi
@@ -438,8 +448,12 @@ CMD
     printf 'Redistributable (x64) on the computer; most computers with a music host\n'
     printf 'have it. If a host says a plug-in failed to load, install it from\n'
     printf 'https://aka.ms/vs/17/release/vc_redist.x64.exe (or use the setup.exe,\n'
-    printf 'for everyone, which adds it).\n'
+    printf 'for everyone, which adds it).\n\n'
+    printf 'Licences\n  LICENCES.txt: each piece'"'"'s own licence (public domain, except Flue:\n'
+    printf '  GPL-3.0) and the notices of the other people'"'"'s code the builds contain,\n'
+    printf '  JUCE among them. Overview: https://mtilt.ca/doc.html?p=licences\n'
   } | crlf > "$root/README.txt"
+  crlf < "$NOTICES" > "$root/LICENCES.txt"
   rm -f "$OUT/$pname.zip"
   if command -v 7z >/dev/null; then (cd "$work" && 7z a -tzip -bd -mx=7 "$OUT/$pname.zip" "$top" >/dev/null)
   elif command -v zip >/dev/null; then (cd "$work" && zip -qr -9 "$OUT/$pname.zip" "$top")
