@@ -207,7 +207,15 @@ xcodebuild -project build-ios/BridgePilot.xcodeproj -scheme BridgePilot_AUv3 \
   -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO build
 ```
 
-CC0-1.0.
+## Licence
+
+This repository's own code is CC0-1.0 ([LICENSE](LICENSE)). What it builds
+is another matter: plugins made with `EnkerliPlugin.cmake` contain JUCE 9
+(offered under the AGPLv3 or the JUCE licence), clap-juce-extensions and the
+SDKs it brings, each under its own licence. Every installer carries a
+`LICENCES.txt` with the notices those builds need, written by
+[`tools/third-party/make-notices`](tools/third-party/README.md). The suite-wide
+overview is at <https://mtilt.ca/doc.html?p=licences>.
 
 ## Suite handoff
 
