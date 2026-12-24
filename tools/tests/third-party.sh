@@ -36,4 +36,11 @@ check "names match without regard to case or spaces" 'grep -q "^Vane FX: own cod
 "$TP/make-notices" "$T/x.txt" Nope >/dev/null 2>"$T/warn"
 check "an unknown piece is listed with a warning, not dropped" 'grep -q "^Nope: " "$T/x.txt" && grep -q "not in pieces.tsv" "$T/warn"'
 
+printf 'Enkerli/Flue  Flue-Linux  run 1, abc1234, 2026-12-24, main\n' > "$T/S.txt"
+"$TP/make-notices" --sources "$T/S.txt" "$T/src.txt" Flue >/dev/null
+check "--sources lists the commit each build came from" 'grep -q "abc1234" "$T/src.txt"'
+check "a JUCE build says it uses JUCE under the AGPLv3" 'grep -q "These builds use JUCE under the" "$T/flue.txt"'
+: > "$T/empty.txt"
+"$TP/make-notices" --sources "$T/empty.txt" "$T/nosrc.txt" Twirl >/dev/null
+check "with no build records it points to the published ones" 'grep -q "mtilt.ca/downloads/" "$T/nosrc.txt"'
 [ "$fails" = 0 ] && echo "all third-party tests pass" || { echo "$fails failed"; exit 1; }

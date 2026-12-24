@@ -6,6 +6,10 @@
 #
 #   make-notices OUT.txt                       every piece the installers know (pieces.tsv)
 #   make-notices OUT.txt Flue "Vane FX" ...    only those pieces
+#   make-notices --sources SOURCES.txt OUT.txt ...
+#                                              also list which commit each build came
+#                                              from (ci-builds writes SOURCES.txt), as
+#                                              the AGPLv3 asks for the JUCE-built pieces
 #
 # The lists it reads, beside it:
 #   pieces.tsv       each piece: its repository, its own licence, which third-party groups it carries
@@ -18,7 +22,15 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 die() { printf 'make-notices: %s\n' "$*" >&2; exit 1; }
-[ $# -ge 1 ] || die "usage: make-notices OUT.txt [PIECE...]"
+SOURCES=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --sources) SOURCES="$2"; shift 2 ;;
+    *) break ;;
+  esac
+done
+[ $# -ge 1 ] || die "usage: make-notices [--sources SOURCES.txt] OUT.txt [PIECE...]"
+[ -z "$SOURCES" ] || [ -s "$SOURCES" ] || SOURCES=""
 OUT="$1"; shift
 
 TAG="$(sed -n '/juce-framework\/JUCE.git/{n;s/.*GIT_TAG *\([^ )]*\).*/\1/p;}' "$HERE/../../cmake/EnkerliPlugin.cmake")"
@@ -28,7 +40,7 @@ HAVE="$(sed -n '1s/^# JUCE \([^:]*\):.*/\1/p' "$HERE/texts/juce/INDEX.tsv")"
 # python3, or python where only that name exists (Git Bash on Windows).
 PY="$(command -v python3 || command -v python || true)"
 [ -n "$PY" ] || die "needs Python 3"
-"$PY" -I - "$HERE" "$OUT" "$TAG" "$@" <<'PY'
+MTILT_SOURCES="$SOURCES" "$PY" -I - "$HERE" "$OUT" "$TAG" "$@" <<'PY'
 import os, sys, textwrap
 ORDER_ALL = ["juce", "clap-juce", "dpf", "clap-wrapper", "web", "windows"]
 here, out, tag, wanted = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
@@ -104,6 +116,23 @@ if juce_pieces:
     o.append("")
     o += w.wrap(open(os.path.join(here, "juce-terms.txt"), encoding="utf-8").read().replace("\n", " ").strip())
     o.append("")
+o.append("SOURCE OF THESE BUILDS")
+o.append("")
+srcfile = os.environ.get("MTILT_SOURCES", "")
+if srcfile:
+    o += w.wrap("Each build in this installer came from the commit below (repository, "
+                "build, GitHub Actions run, commit, date):")
+    o.append("")
+    o += ["  " + l.rstrip() for l in open(srcfile, encoding="utf-8", errors="replace") if l.strip()]
+else:
+    o += w.wrap("Each piece's source is in the repository named above; the installers' "
+                "build records (which commit each build came from) are at "
+                "https://mtilt.ca/downloads/ under sources/.")
+o.append("")
+o += w.wrap(f"The build files are in https://github.com/Enkerli/enkerli-juce (JUCE pieces) and "
+            f"each DPF piece's own repository (DPF pieces); JUCE {tag} is "
+            f"https://github.com/juce-framework/JUCE/tree/{tag}")
+o.append("")
 o.append("WHAT EACH GROUP CONTAINS")
 seen_texts = []
 for g in groups:
