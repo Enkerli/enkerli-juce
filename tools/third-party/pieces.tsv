@@ -9,11 +9,12 @@ Consort	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows
 Cushion	Enkerli/Vane	Unlicense	juce clap-juce web windows	
 DrawnQurve	Enkerli/DrawnQurve	CC0-1.0	juce clap-juce web windows	
 Fieldwork	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
-Flue	Enkerli/Flue	GPL-3.0-only	juce clap-juce web windows	Flue's own code is GPL-3.0: its core comes from mvane yard, which is GPL-3.0.
+Flue	Enkerli/mtilt-suite	GPL-3.0-only	dpf clap-wrapper web windows	Flue's own code is GPL-3.0: its core (plugins/flue-dpf/core) comes from mvane yard, which is GPL-3.0.
 GloriArp	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
 Menagerie	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
 MIDIcurator	Enkerli/midicurator-plugin	CC0-1.0	juce clap-juce web windows	
 PitchFold	Enkerli/PitchFold	CC0-1.0	juce clap-juce web windows	
+Practise	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
 Progression Studio	Enkerli/progression-studio-plugin	CC0-1.0	juce clap-juce web windows	Its chord-change counts are derived from Impro-Visor's imaginary-book corpus (GPL); no lead sheet is included.
 RND Companion	Enkerli/rnd-companion	Unlicense	juce clap-juce web windows	
 Serpe	Enkerli/rhythm_pattern_explorer	CC0-1.0	juce clap-juce web windows	
