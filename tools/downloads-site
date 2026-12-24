@@ -260,8 +260,8 @@ def topbar(up: str) -> str:
             f'  <nav class="topnav">\n{links}\n  </nav>\n</div></div>')
 
 
-FOOTER = ('<footer><div class="wrap">\n  MTILT · The suite\'s own code is public domain, except Flue and the '
-          'FM-1 firmware (GPL-3.0); the builds also contain other people\'s code under its own licences '
+FOOTER = ('<footer><div class="wrap">\n  MTILT · The suite\'s own code is public domain, except Flue and a few '
+          'firmwares (GPL-3.0); the builds also contain other people\'s code under its own licences '
           '(<a href="https://mtilt.ca/doc.html?p=licences">Licences</a>). '
           'Installers built by GitHub Actions from '
           '<a href="https://github.com/Enkerli/enkerli-juce">github.com/Enkerli/enkerli-juce</a> and '
