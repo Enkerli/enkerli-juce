@@ -38,10 +38,12 @@ Consort            | Enkerli/mtilt-suite               | consort-macos          
 Cushion            | Enkerli/Vane                      | Vane-macOS-bundles,Vane-macOS                                   | Vane-Linux                      | Vane-Windows
 DrawnQurve         | Enkerli/DrawnQurve                | DrawnQurve-macOS-bundles,DrawnQurve-macOS                       | DrawnQurve-Linux                | DrawnQurve-Windows
 Fieldwork          | Enkerli/mtilt-suite               | fieldwork-macos                                                 | fieldwork-linux                 | fieldwork-windows
-Flue               | Enkerli/Flue                      | Flue-macOS-bundles,Flue-macOS                                   | Flue-Linux                      | Flue-Windows
+Flue               | Enkerli/mtilt-suite               | flue-macos                                                      | flue-linux                      | flue-windows
 GloriArp           | Enkerli/mtilt-suite               | gloriarp-macos                                                  | gloriarp-linux                  | gloriarp-windows
+Menagerie          | Enkerli/mtilt-suite               | menagerie-macos                                                 | menagerie-linux                 | menagerie-windows
 MIDIcurator        | Enkerli/midicurator-plugin        | midicurator-plugin-macOS-bundles,midicurator-plugin-macOS       | midicurator-plugin-Linux        | midicurator-plugin-Windows
 PitchFold          | Enkerli/PitchFold                 | PitchFold-macOS-bundles,PitchFold-macOS                         | PitchFold-Linux                 | PitchFold-Windows
+Practise           | Enkerli/mtilt-suite               | practise-macos                                                  | practise-linux                  | practise-windows
 Progression Studio | Enkerli/progression-studio-plugin | progression-studio-plugin-macOS-bundles,progression-studio-plugin-macOS | progression-studio-plugin-Linux | progression-studio-plugin-Windows
 RND Companion      | Enkerli/rnd-companion             | rnd-companion-macOS-bundles,rnd-companion-macOS                 | rnd-companion-Linux             | rnd-companion-Windows
 Serpe              | Enkerli/rhythm_pattern_explorer   | rhythm_pattern_explorer-macOS-bundles,rhythm_pattern_explorer-macOS | rhythm_pattern_explorer-Linux | rhythm_pattern_explorer-Windows
@@ -173,6 +175,6 @@ done < "$WANT"
 if [ ${#missing[@]} -gt 0 ]; then
   printf '\nNothing kept on %s for:\n' "$BRANCH" >&2
   printf '  %s\n' "${missing[@]}" >&2
-  printf 'A new run brings it back, for example: gh workflow run ci.yml -R Enkerli/Flue\n' >&2
+  printf 'A new run brings it back, for example: gh workflow run flue-dpf.yml -R Enkerli/mtilt-suite\n' >&2
 fi
 exit 0

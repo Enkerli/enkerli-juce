@@ -170,8 +170,8 @@ version_newer() {   # a b → 0 when version a is newer than b (both set, differ
 
 # The suite's pieces: the ones CI builds (tools/ci-builds' table; the tests
 # check the two lists agree), and the ones built only on Alex's Mac.
-KNOWN=("Consort" "Cushion" "DrawnQurve" "Fieldwork" "Flue" "GloriArp" "MIDIcurator" "PitchFold"
-       "Progression Studio" "RND Companion" "Serpe" "Suite Workspace" "TakePlayer"
+KNOWN=("Consort" "Cushion" "DrawnQurve" "Fieldwork" "Flue" "GloriArp" "Menagerie" "MIDIcurator" "PitchFold"
+       "Practise" "Progression Studio" "RND Companion" "Serpe" "Suite Workspace" "TakePlayer"
        "Trace" "Twirl" "Vane" "Vane FX"
        "Frankensax" "Frankensax FX")
 RETIRED=("Consort Next")

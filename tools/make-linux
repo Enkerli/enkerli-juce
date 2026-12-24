@@ -118,7 +118,9 @@ while IFS="$(printf '\t')" read -r piece fmt src; do
   s="$(slug "$piece")"
   case "$fmt" in
     lv2|vst3|clap) cp -a "$src" "$STAGE/$fmt/" ;;
-    app) mkdir -p "$STAGE/apps/$s"; cp -a "$src" "$STAGE/apps/$s/$piece" ;;
+    app) mkdir -p "$STAGE/apps/$s"; cp -a "$src" "$STAGE/apps/$s/$piece"
+         # A DPF app reads its page from resources/ beside it (make-windows keeps it too).
+         if [ -d "$(dirname "$src")/resources" ]; then cp -a "$(dirname "$src")/resources" "$STAGE/apps/$s/"; fi ;;
   esac
   grep -qx "$s	$piece" "$STAGE/pieces.txt" || printf '%s\t%s\n' "$s" "$piece" >> "$STAGE/pieces.txt"
 done < "$LIST"
@@ -200,6 +202,10 @@ notices() {   # out
 }
 
 # ── The .deb ──────────────────────────────────────────────────────────────
+# The command on the PATH: a script that starts the app by its full path, not a
+# link. A DPF app finds its page from the path it was started by, and a link
+# started by its name gives it only the name, so its window opened blank.
+launcher() { printf '#!/bin/sh\nexec "%s" "$@"\n' "$1"; }
 build_deb() {
   local pkg="$1" root="$WORK/deb-$1" s piece arts
   rm -rf "$root"; mkdir -p "$root/DEBIAN"
@@ -210,7 +216,7 @@ build_deb() {
     [ -f "$STAGE/apps/$s/$piece" ] || continue
     mkdir -p "$root/usr/lib/$ID_PREFIX/$s" "$root/usr/bin" "$root/usr/share/applications"
     cp -a "$STAGE/apps/$s/." "$root/usr/lib/$ID_PREFIX/$s/"
-    ln -s "../lib/$ID_PREFIX/$s/$piece" "$root/usr/bin/$s"
+    launcher "/usr/lib/$ID_PREFIX/$s/$piece" > "$root/usr/bin/$s"; chmod 755 "$root/usr/bin/$s"
     desktop "$piece" "/usr/lib/$ID_PREFIX/$s/$piece" > "$root/usr/share/applications/com.enkerli.$s.desktop"
   done < "$STAGE/pieces.txt"
   # The licences and third-party notices, where Debian keeps them (tools/third-party).
@@ -431,7 +437,9 @@ while IFS="$(printf '\t')" read -r s piece; do
     if [ "$un" = 1 ]; then echo "  removed $piece app"; continue; fi
     mkdir -p "$APPS" "$BIN" "$MENU"
     cp -Rp "$here/apps/$s" "$APPS/"
-    ln -s "$APPS/$s/$piece" "$BIN/$s"
+    # A script that starts it by its full path, not a link: a DPF app finds its
+    # page from the path it was started by, and a link run by name gives only the name.
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$APPS/$s/$piece" > "$BIN/$s"; chmod 755 "$BIN/$s"
     printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s, from the MTILT Suite\nExec="%s"\nIcon=audio-x-generic\nTerminal=false\nCategories=AudioVideo;Audio;Music;\n' \
       "$piece" "$piece" "$APPS/$s/$piece" > "$MENU/com.enkerli.$s.desktop"
     echo "  $BIN/$s (and a menu entry)"
