@@ -40,6 +40,7 @@ DrawnQurve         | Enkerli/DrawnQurve                | DrawnQurve-macOS-bundle
 Fieldwork          | Enkerli/mtilt-suite               | fieldwork-macos                                                 | fieldwork-linux                 | fieldwork-windows
 Flue               | Enkerli/mtilt-suite               | flue-macos                                                      | flue-linux                      | flue-windows
 GloriArp           | Enkerli/mtilt-suite               | gloriarp-macos                                                  | gloriarp-linux                  | gloriarp-windows
+Menagerie          | Enkerli/mtilt-suite               | menagerie-macos                                                 | menagerie-linux                 | menagerie-windows
 MIDIcurator        | Enkerli/midicurator-plugin        | midicurator-plugin-macOS-bundles,midicurator-plugin-macOS       | midicurator-plugin-Linux        | midicurator-plugin-Windows
 PitchFold          | Enkerli/PitchFold                 | PitchFold-macOS-bundles,PitchFold-macOS                         | PitchFold-Linux                 | PitchFold-Windows
 Practise           | Enkerli/mtilt-suite               | practise-macos                                                  | practise-linux                  | practise-windows
