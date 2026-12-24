@@ -119,11 +119,13 @@
 # also IPAD (the device) and IOS_TEAM (the signing team, as for the others).
 # Twirl (twirl-dpf), Consort (music-suite/plugins/consort-dpf), GloriArp
 # (music-suite/plugins/gloriarp-dpf), the Take Player
-# (music-suite/plugins/takeplayer-dpf), Fieldwork (music-suite/plugins/fieldwork-dpf) and Trace
-# (music-suite/plugins/trace-dpf), DPF plug-ins, are six: their
+# (music-suite/plugins/takeplayer-dpf), Fieldwork (music-suite/plugins/fieldwork-dpf), Trace
+# (music-suite/plugins/trace-dpf) and Flue (music-suite/plugins/flue-dpf), DPF plug-ins, are seven: their
 # apple/build.sh use clap-wrapper. (Consort was a JUCE
 # plug-in in music-suite/plugins/arranger until 2026-12-07; the DPF build took
-# over its identity, aumi Arrg, and the JUCE build was retired.)
+# over its identity, aumi Arrg, and the JUCE build was retired. Flue did the
+# same in 2026-12: the DPF build keeps the JUCE Flue's aumi Flue, and the
+# Enkerli/Flue repository's JUCE build is no longer what ships.)
 #
 # tools/mac-install installs what is built here (plug-ins and standalone apps)
 # without building; tools/ipad-install does the same for the iPad.
@@ -225,7 +227,7 @@ plugin_spec() {
     drawnqurve)  printf '%s\n' "DrawnQurve|aumi|Dqau|DrawnCurve|DrawnQurve|-|1|-|-" ;;
     workspace)   printf '%s\n' "workspace-plugin|aumi|Wksp|Workspace|Suite Workspace|-|1|-|-" ;;
     rnd)         printf '%s\n' "rnd-companion|aumi|Rndc|RndCompanion|RND Companion|-|0|-|-" ;;
-    flue)        printf '%s\n' "Flue|aumi|Flue|Flue|Flue|node WebUI/build.mjs ${MUSIC_SUITE}|0|-|-" ;;
+    flue)        printf '%s\n' "music-suite/plugins/flue-dpf|script|Flue|Flue|Flue|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     twirl)       printf '%s\n' "twirl-dpf|script|Twrl|Twirl|Twirl|MUSIC_SUITE=\"${MUSIC_SUITE}\" bash apple/build.sh|0|-|-" ;;
     consort)     printf '%s\n' "music-suite/plugins/consort-dpf|script|Arrg|Consort|Consort|node WebUI/build.mjs ${MUSIC_SUITE}/apps/arranger && bash apple/build.sh|0|-|-" ;;
     gloriarp)    printf '%s\n' "music-suite/plugins/gloriarp-dpf|script|GlAr|GloriArp|GloriArp|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
