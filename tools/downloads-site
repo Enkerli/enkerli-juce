@@ -318,7 +318,7 @@ def render(m: dict) -> str:
 
 <section><div class="wrap">
   <h2>What each file is</h2>
-  <p class="sub">Built by GitHub Actions from the public source on every change. Each installer holds a <em>Licences and notices</em> file: the pieces' own code is public domain except Flue's (GPL-3.0), and the builds contain other people's code under its own licences, JUCE among them (<a href="https://mtilt.ca/doc.html?p=licences">all the licences</a>). Nothing here asks for an account, and the pieces work offline.</p>
+  <p class="sub">Built by GitHub Actions from the public source on every change. Each installer holds a <em>Licences and notices</em> file: the pieces' own code is public domain except Flue's (GPL-3.0), and the builds contain other people's code under its own licences: the pieces built with JUCE use it under the AGPLv3, while the pieces built with DPF carry no such condition (<a href="https://mtilt.ca/doc.html?p=licences">all the licences</a>). Nothing here asks for an account, and the pieces work offline.</p>
   <ul class="kinds">{kinds}</ul>
   <p class="note">To remove the suite from a Mac, open <em>Uninstall MTILT Suite</em> in Applications › MTILT Suite. On Linux, <code>./install.sh --uninstall</code> or <code>sudo apt remove</code>; on Windows, Settings › Apps.</p>
 </div></section>
