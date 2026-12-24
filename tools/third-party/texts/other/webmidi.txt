@@ -1,0 +1,5 @@
+WEBMIDI.js
+https://webmidijs.org (https://github.com/djipco/webmidi)
+Copyright © Jean-Philippe Côté
+Licensed under the Apache License, Version 2.0 (its text is in this file, under "Apache License 2.0").
+Used unmodified.

@@ -1,0 +1,8 @@
+DPF's plugin formats (from DPF's LICENSING.md, which asks that DPF be named in
+every build's attribution)
+  LV2: ISC. 2006-2020 Steve Harris, David Robillard; 2000-2002 Richard W.E. Furse,
+       Paul Barton-Davis, Stefan Westerfeld
+  VST3: ISC (DPF's own "travesty" definitions; no Steinberg SDK code)
+  CLAP: MIT. 2014-2022 Alexandre Bique
+  AU: ISC (DPF's own files)
+  JACK and standalone: MIT (RtAudio, RtMidi). RtAudio 2001-2021 Gary P. Scavone

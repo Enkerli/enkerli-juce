@@ -1,0 +1,6 @@
+Microsoft Visual C++ runtime (Windows installers only)
+The Windows setup.exe and portable .zip carry Microsoft's Visual C++ runtime
+DLLs beside each app, and the setup.exe carries vc_redist.x64.exe. Microsoft
+allows these files to be redistributed with programs built with Visual Studio,
+under the Visual Studio licence terms (the "Distributable Code" section and
+its list of redistributable files). They remain Microsoft's.

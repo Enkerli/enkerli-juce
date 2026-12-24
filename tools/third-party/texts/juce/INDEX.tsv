@@ -1,0 +1,24 @@
+# JUCE 9.0.7: vendored code in the modules the suite links
+zlib	1.3.2	Zlib	modules/juce_core/zip/zlib	juce/zlib.txt
+HarfBuzz	15.0.0	MIT-Modern-Variant	modules/juce_graphics/fonts/harfbuzz	juce/harfbuzz.txt
+SheenBidi	2.9.0	Apache-2.0	modules/juce_graphics/unicode/sheenbidi	juce/sheenbidi.txt
+LunaSVG	3.5.0	MIT	modules/juce_graphics/drawables/lunasvg	juce/lunasvg.txt
+PlutoVG	1.3.2	MIT	modules/juce_graphics/drawables/lunasvg/plutovg	juce/plutovg.txt
+libpng	1.6.58	libpng-2.0	modules/juce_graphics/image_formats/pnglib	juce/libpng.txt
+jpeglib	10.0	IJG	modules/juce_graphics/image_formats/jpglib	juce/jpeglib.txt
+libwebp	1.6.0	BSD-3-Clause	modules/juce_graphics/image_formats/libwebp	juce/libwebp.txt
+FLAC	1.5.0	BSD-3-Clause	modules/juce_audio_formats/codecs/flac	juce/flac.txt
+libogg	1.3.6	BSD-3-Clause	modules/juce_audio_formats/codecs/ogg	juce/libogg.txt
+libvorbis	1.3.7	BSD-3-Clause	modules/juce_audio_formats/codecs/vorbis	juce/libvorbis.txt
+Opus	1.6.1	BSD-3-Clause	modules/juce_audio_formats/codecs/opus/opus	juce/opus.txt
+opusfile	0.12-59-g6dfd29e	BSD-3-Clause	modules/juce_audio_formats/codecs/opus/opusfile	juce/opusfile.txt
+libopusenc	0.3	BSD-3-Clause	modules/juce_audio_formats/codecs/opus/libopusenc	juce/libopusenc.txt
+VST3 SDK	3.8.0	MIT	modules/juce_audio_processors_headless/format_types/VST3_SDK	juce/vst3-sdk.txt
+LV2	1.18.0	ISC	modules/juce_audio_processors_headless/format_types/LV2_SDK/lv2	juce/lv2.txt
+lilv	0.24.12	ISC	modules/juce_audio_processors_headless/format_types/LV2_SDK/lilv	juce/lilv.txt
+serd	0.30.10	ISC	modules/juce_audio_processors_headless/format_types/LV2_SDK/serd	juce/serd.txt
+sord	0.16.9	ISC	modules/juce_audio_processors_headless/format_types/LV2_SDK/sord	juce/sord.txt
+sratom	0.6.8	ISC	modules/juce_audio_processors_headless/format_types/LV2_SDK/sratom	juce/sratom.txt
+pslextensions	NOASSERTION	LicenseRef-Public-Domain	modules/juce_audio_processors_headless/format_types/pslextensions	juce/pslextensions.txt
+AudioUnitSDK	1.1.0	Apache-2.0	modules/juce_audio_plugin_client/AU/AudioUnitSDK	juce/audiounitsdk.txt
+@juce-framework/webview	1.0.0	AGPL-3.0-only OR LicenseRef-JUCE-Commercial	modules/juce_gui_extra/native/typescript/webview-interop	juce/juce-framework-webview.txt

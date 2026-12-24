@@ -1,0 +1,32 @@
+# Third-party code in the suite's installers, beside JUCE's own list (texts/juce/INDEX.tsv,
+# written by collect-juce). One row per component. Columns, tab-separated:
+#   group     juce | clap-juce | dpf | clap-wrapper | web | windows   (which pieces carry it: pieces.tsv)
+#   name      as its project names it
+#   version   the version or commit the builds fetch, or "-" when it follows a branch
+#   licence   SPDX id
+#   where     where its source is
+#   text      file under texts/ with its notice and licence
+# Keep a row's version the one the build files pin (cmake/EnkerliPlugin.cmake, the
+# suite's plugins/*/apple/*.cmake, clap-wrapper's cmake/base_sdks.cmake).
+clap-juce	clap-juce-extensions	main branch, not pinned	MIT	https://github.com/free-audio/clap-juce-extensions	other/clap-juce-extensions.txt
+clap-juce	CLAP SDK	via clap-juce-extensions	MIT	https://github.com/free-audio/clap	other/clap.txt
+clap-juce	clap-helpers	via clap-juce-extensions	MIT	https://github.com/free-audio/clap-helpers	other/clap-helpers.txt
+dpf	DPF (DISTRHO Plugin Framework)	1fb9d03	ISC	https://github.com/DISTRHO/DPF	other/dpf.txt
+dpf	pugl	in DPF	ISC	https://github.com/DISTRHO/pugl	other/pugl.txt
+dpf	CLAP SDK headers	in DPF	MIT	https://github.com/free-audio/clap	other/clap.txt
+dpf	RtAudio	in DPF's standalone apps	MIT	https://github.com/thestk/rtaudio	other/rtaudio.txt
+dpf	RtMidi	in DPF's standalone apps	MIT	https://github.com/thestk/rtmidi	other/rtmidi.txt
+clap-wrapper	clap-wrapper	next branch, not pinned	MIT	https://github.com/free-audio/clap-wrapper	other/clap-wrapper.txt
+clap-wrapper	CLAP SDK	1.2.10	MIT	https://github.com/free-audio/clap	other/clap.txt
+clap-wrapper	clap-helpers	via clap-wrapper	MIT	https://github.com/free-audio/clap-helpers	other/clap-helpers.txt
+clap-wrapper	VST3 SDK	3.8.0_build_66	MIT	https://github.com/steinbergmedia/vst3sdk	other/vst3sdk.txt
+clap-wrapper	AudioUnitSDK	1.1.0	Apache-2.0	https://github.com/apple/AudioUnitSDK	juce/audiounitsdk.txt
+clap-wrapper	RtAudio	521fcab	MIT	https://github.com/thestk/rtaudio	other/rtaudio.txt
+clap-wrapper	RtMidi	6.0.0	MIT	https://github.com/thestk/rtmidi	other/rtmidi.txt
+web	React and React DOM	from npm	MIT	https://github.com/facebook/react	other/react.txt
+web	WEBMIDI.js	from npm	Apache-2.0	https://github.com/djipco/webmidi	other/webmidi.txt
+web	marked	from npm	MIT	https://github.com/markedjs/marked	other/marked.txt
+web	sql.js	from npm	MIT	https://github.com/sql-js/sql.js	other/sqljs.txt
+web	SQLite	in sql.js	blessing	https://sqlite.org	other/sqlite.txt
+web	Fonts: Domine, Inter, Inter Tight, JetBrains Mono, Caveat	@fontsource	OFL-1.1	https://fontsource.org	other/fonts-ofl.txt
+windows	Microsoft Visual C++ runtime	Visual Studio's	LicenseRef-Microsoft-VC-Redist	https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files	other/vc-runtime.txt

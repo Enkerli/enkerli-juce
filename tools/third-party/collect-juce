@@ -1,0 +1,73 @@
+#!/bin/bash
+# collect-juce — copy the licence files of the third-party code that JUCE
+# vendors in the modules the suite's plugins link, from a JUCE checkout at
+# the version EnkerliPlugin.cmake fetches, into texts/juce/. Run it again
+# whenever that version changes; make-notices refuses to run while the two
+# versions differ.
+#
+#   collect-juce                 sparse-clones JUCE at cmake's GIT_TAG into a temporary folder
+#   collect-juce JUCE_DIR        uses an existing checkout (its version must match)
+#
+# The list of vendored code and its licences comes from JUCE's own SPDX bill
+# of materials (JUCE.spdx.json); this script keeps what sits inside the
+# modules below and leaves out what the suite never builds (Oboe: Android;
+# the ASIO SDK: JUCE_ASIO is off; the AAX SDK: no AAX builds).
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CMAKE="$HERE/../../cmake/EnkerliPlugin.cmake"
+TAG="$(sed -n '/juce-framework\/JUCE.git/{n;s/.*GIT_TAG *\([^ )]*\).*/\1/p;}' "$CMAKE")"
+[ -n "$TAG" ] || { echo "collect-juce: no JUCE GIT_TAG found in $CMAKE" >&2; exit 1; }
+# The modules the suite's plugins link (target_link_libraries in each repo),
+# with everything they depend on.
+MODULES="juce_audio_basics juce_audio_devices juce_audio_formats juce_audio_plugin_client
+juce_audio_processors juce_audio_processors_headless juce_audio_utils juce_core
+juce_data_structures juce_dsp juce_events juce_graphics juce_gui_basics juce_gui_extra"
+SKIP="Oboe|ASIO SDK|AAX SDK"
+
+if [ $# -ge 1 ]; then JUCE="$1"; else
+  JUCE="$(mktemp -d)/JUCE"
+  git clone -q --depth 1 --branch "$TAG" --filter=blob:none --sparse https://github.com/juce-framework/JUCE "$JUCE"
+  git -C "$JUCE" sparse-checkout set modules >/dev/null
+fi
+have="$(git -C "$JUCE" describe --tags --exact-match 2>/dev/null || true)"
+[ "$have" = "$TAG" ] || { echo "collect-juce: $JUCE is at '${have:-?}', cmake fetches $TAG" >&2; exit 1; }
+[ -f "$JUCE/JUCE.spdx.json" ] || git -C "$JUCE" checkout HEAD -- JUCE.spdx.json 2>/dev/null || \
+  git -C "$JUCE" sparse-checkout add JUCE.spdx.json >/dev/null
+
+OUT="$HERE/texts/juce"
+rm -rf "$OUT"; mkdir -p "$OUT"
+python3 -I - "$JUCE" "$OUT" "$TAG" "$MODULES" "$SKIP" <<'PY'
+import json, os, re, sys
+juce, out, tag, modules, skip = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].split(), sys.argv[5]
+bom = json.load(open(os.path.join(juce, "JUCE.spdx.json")))
+names = ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING", "Flac Licence.txt", "LICENSE_PLEASE_READ.txt", "README")
+rows = []
+for p in bom["packages"]:
+    m = re.search(r"at (modules/(juce_[a-z_]+)/\S+?)(?: in|;|$)", p.get("sourceInfo", ""))
+    if not m or m.group(2) not in modules or re.fullmatch(skip, p["name"]):
+        continue
+    where = m.group(1)
+    slug = re.sub(r"[^a-z0-9]+", "-", p["name"].lower()).strip("-")
+    path = os.path.join(juce, where)
+    found = [n for n in names if os.path.isfile(os.path.join(path, n))]
+    if p["name"] == "jpeglib":
+        found = ["README"]            # IJG's legal terms are in its README
+    elif "README" in found and len(found) > 1:
+        found.remove("README")
+    text = []
+    for n in found:
+        body = open(os.path.join(path, n), encoding="utf-8", errors="replace").read()
+        if p["name"] == "jpeglib":
+            m2 = re.search(r"^LEGAL ISSUES\s*\n=+", body, re.M)
+            s = m2.start() if m2 else 0
+            e2 = re.search(r"^REFERENCES\s*\n=+", body[s:], re.M)
+            body = body[s:s + e2.start()] if e2 else body[s:]
+        text.append(f"--- {where}/{n} ---\n{body.strip()}\n")
+    if not text:
+        # pslextensions: PreSonus's headers carry their own public-domain note
+        text.append(f"--- {where} ---\n{p.get('sourceInfo','').strip()}\n")
+    open(os.path.join(out, slug + ".txt"), "w").write("\n".join(text))
+    rows.append("\t".join([p["name"], p.get("versionInfo", ""), p["licenseConcluded"], where, "juce/" + slug + ".txt"]))
+open(os.path.join(out, "INDEX.tsv"), "w").write(f"# JUCE {tag}: vendored code in the modules the suite links\n" + "\n".join(rows) + "\n")
+print(f"collect-juce: {len(rows)} components from JUCE {tag} into texts/juce/")
+PY

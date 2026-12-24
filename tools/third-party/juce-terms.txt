@@ -1,0 +1,5 @@
+The pieces marked "built with JUCE" contain JUCE, Copyright (c) Raw Material
+Software Limited. JUCE is offered under two licences: the GNU Affero General
+Public License version 3 (AGPLv3, its text is at the end of this file) or the
+JUCE licence (https://juce.com/legal/juce-9-licence/). Which one covers these
+builds is stated at https://mtilt.ca/doc.html?p=licences
