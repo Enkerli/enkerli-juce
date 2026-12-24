@@ -111,7 +111,7 @@ wanted() {
 }
 
 # ── Find the builds: piece<TAB>format<TAB>path ────────────────────────────
-LIST="$(mktemp)"; trap 'rm -f "$LIST" "$LIST.plug" "$LIST.app" "$LIST.licences.txt"' EXIT
+LIST="$(mktemp)"; trap 'rm -f "$LIST" "$LIST.plug" "$LIST.app" "$LIST.licences.txt" "$LIST.sources.txt"' EXIT
 # Inno Setup reads source paths from the .iss's folder, so make them absolute.
 for i in "${!DIRS[@]}"; do
   [ -d "${DIRS[$i]}" ] || die "no folder ${DIRS[$i]}"
@@ -153,7 +153,10 @@ q() { printf '%s' "$1" | sed 's/"/""/g'; }   # Inno strings double their quotes
 NOTICES="$LIST.licences.txt"
 NOTICE_PIECES=()
 while IFS= read -r p; do NOTICE_PIECES+=("$(display "$p")"); done < <(cut -f1 "$LIST" | awk '!s[$0]++')
-"$TOOLS/third-party/make-notices" "$NOTICES" "${NOTICE_PIECES[@]}" >/dev/null || die "make-notices failed"
+# Which commit each build came from (ci-builds' SOURCES.txt in the folders given).
+: > "$LIST.sources.txt"
+for d in "${DIRS[@]}"; do [ -f "$d/SOURCES.txt" ] && cat "$d/SOURCES.txt" >> "$LIST.sources.txt"; done
+"$TOOLS/third-party/make-notices" --sources "$LIST.sources.txt" "$NOTICES" "${NOTICE_PIECES[@]}" >/dev/null || die "make-notices failed"
 
 # ── The Microsoft C++ runtime (MSVCP140, VCRUNTIME140…) the builds load ───
 # Apps get its DLLs beside them, which needs no install; plug-ins load in a
@@ -451,7 +454,8 @@ CMD
     printf 'for everyone, which adds it).\n\n'
     printf 'Licences\n  LICENCES.txt: each piece'"'"'s own licence (public domain, except Flue:\n'
     printf '  GPL-3.0) and the notices of the other people'"'"'s code the builds contain,\n'
-    printf '  JUCE among them. Overview: https://mtilt.ca/doc.html?p=licences\n'
+    printf '  JUCE among them, used under the AGPLv3.\n'
+    printf '  Overview: https://mtilt.ca/doc.html?p=licences\n'
   } | crlf > "$root/README.txt"
   crlf < "$NOTICES" > "$root/LICENCES.txt"
   rm -f "$OUT/$pname.zip"

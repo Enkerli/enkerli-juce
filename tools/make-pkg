@@ -284,7 +284,10 @@ chmod 755 "$WORK/stage/library/MTILT Suite/Uninstall MTILT Suite.command"
 # notices its builds need (tools/third-party).
 NOTICE_PIECES=()
 while IFS= read -r p; do NOTICE_PIECES+=("$p"); done < <(cut -f1 "$WORK/made" | awk '!seen[$0]++')
-"$HERE/third-party/make-notices" "$WORK/stage/library/MTILT Suite/Licences and notices.txt" \
+# Which commit each build came from (ci-builds' SOURCES.txt in the folders given).
+: > "$WORK/sources.txt"
+for d in "${DIRS[@]}"; do [ -f "$d/SOURCES.txt" ] && cat "$d/SOURCES.txt" >> "$WORK/sources.txt"; done
+"$HERE/third-party/make-notices" --sources "$WORK/sources.txt" "$WORK/stage/library/MTILT Suite/Licences and notices.txt" \
   ${NOTICE_PIECES[@]+"${NOTICE_PIECES[@]}"} >/dev/null || die "make-notices failed"
 cat > "$WORK/scripts-lib/postinstall" <<'SH'
 #!/bin/sh
@@ -378,7 +381,8 @@ folder you chose.
 LICENCES
 Each piece's own code is public domain (CC0 or the Unlicense), except
 Flue's, which is GPL-3.0. The builds also contain other people's code under
-its own licences, JUCE among them for the pieces built with it. MTILT library
+its own licences: the pieces built with JUCE use it under the AGPLv3, so
+each of those builds as a whole is AGPLv3, with its source public. MTILT library
 puts "Licences and notices.txt", with all of it, in the MTILT Suite folder;
 the overview is at https://mtilt.ca/doc.html?p=licences
 

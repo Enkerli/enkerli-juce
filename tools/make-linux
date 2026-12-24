@@ -193,7 +193,10 @@ desktop() {   # name exec
 notices() {   # out
   local names=()
   while IFS="$(printf '\t')" read -r _ piece; do names+=("$piece"); done < "$STAGE/pieces.txt"
-  "$HERE/third-party/make-notices" "$1" "${names[@]}" >/dev/null || die "make-notices failed"
+  # Which commit each build came from (ci-builds' SOURCES.txt in the folders given).
+  local d src="$WORK/sources.txt"; : > "$src"
+  for d in "${DIRS[@]}"; do [ -f "$d/SOURCES.txt" ] && cat "$d/SOURCES.txt" >> "$src"; done
+  "$HERE/third-party/make-notices" --sources "$src" "$1" "${names[@]}" >/dev/null || die "make-notices failed"
 }
 
 # ── The .deb ──────────────────────────────────────────────────────────────
@@ -494,7 +497,8 @@ SH
     printf 'The plug-in UIs are web views: they need WebKitGTK (libwebkit2gtk-4.1-0 or -4.0-37) and GTK 3.\n\n'
     printf 'Licences\n'
     printf '  LICENCES.txt: each piece'"'"'s own licence (public domain, except Flue: GPL-3.0)\n'
-    printf '  and the notices of the other people'"'"'s code the builds contain, JUCE among them.\n'
+    printf '  and the notices of the other people'"'"'s code the builds contain.\n'
+    printf '  Pieces built with JUCE use it under the AGPLv3: each such build as a whole is AGPLv3.\n'
     printf '  Overview: https://mtilt.ca/doc.html?p=licences\n'
   } > "$dir/README.txt"
   tar -C "$WORK/tar" -czf "$OUT/$name-linux-x86_64.tar.gz" "$name"
