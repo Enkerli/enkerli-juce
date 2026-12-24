@@ -42,6 +42,7 @@ Flue               | Enkerli/mtilt-suite               | flue-macos             
 GloriArp           | Enkerli/mtilt-suite               | gloriarp-macos                                                  | gloriarp-linux                  | gloriarp-windows
 MIDIcurator        | Enkerli/midicurator-plugin        | midicurator-plugin-macOS-bundles,midicurator-plugin-macOS       | midicurator-plugin-Linux        | midicurator-plugin-Windows
 PitchFold          | Enkerli/PitchFold                 | PitchFold-macOS-bundles,PitchFold-macOS                         | PitchFold-Linux                 | PitchFold-Windows
+Practise           | Enkerli/mtilt-suite               | practise-macos                                                  | practise-linux                  | practise-windows
 Progression Studio | Enkerli/progression-studio-plugin | progression-studio-plugin-macOS-bundles,progression-studio-plugin-macOS | progression-studio-plugin-Linux | progression-studio-plugin-Windows
 RND Companion      | Enkerli/rnd-companion             | rnd-companion-macOS-bundles,rnd-companion-macOS                 | rnd-companion-Linux             | rnd-companion-Windows
 Serpe              | Enkerli/rhythm_pattern_explorer   | rhythm_pattern_explorer-macOS-bundles,rhythm_pattern_explorer-macOS | rhythm_pattern_explorer-Linux | rhythm_pattern_explorer-Windows
