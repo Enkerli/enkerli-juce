@@ -169,7 +169,9 @@ mkdir -p "$WORK/stage" "$WORK/pkgs" "$WORK/scripts" "$WORK/resources" "$(dirname
 #     in this package is already installed for everyone (the domains check in
 #     the distribution): a copy for you would sit beside it, and only an
 #     administrator can take everyone's away. Install for everyone instead, or
-#     gather it for you first with Uninstall MTILT Suite.command.
+#     gather it for you first with Uninstall MTILT Suite.command. Terminal's
+#     installer skips that check, so the postinstall moves such a new copy for
+#     you to your Trash instead, keeping everyone's.
 # mac-install (plug-ins built on this Mac) installs over a copy for everyone
 # when there is one, for the same reason.
 one_place_script() {   # installed path (as for everyone), receipt id, format
@@ -203,6 +205,17 @@ if [ "$(id -u)" = 0 ]; then
       esac
     fi
   fi
+fi
+# Installing for you only beside a copy for everyone: Installer's window greys
+# this choice out then, but `installer -target CurrentUserHomeDirectory` in
+# Terminal doesn't ask the window (seen in CI, run 51414809608), so the new copy
+# for you goes to your Trash here and everyone's stays: one copy either way.
+if [ "$(id -u)" != 0 ] && [ -d "$REL" ] && [ -d "$HOME$REL" ]; then
+  trash="$HOME/.Trash"; name="$(basename "$REL")"; dest="$trash/$name"; i=2
+  while [ -e "$dest" ]; do dest="$trash/${name%.*} $i.${name##*.}"; i=$((i + 1)); done
+  mkdir -p "$trash" && mv "$HOME$REL" "$dest" \
+    && echo "MTILT Suite: $name is already installed for everyone ($REL), so the copy for you only went to the Trash"
+  pkgutil --volume "$HOME" --forget "$ID" >/dev/null 2>&1
 fi
 # New or changed Audio Units show up once macOS rescans them.
 [ "$FMT" = au ] && killall -9 AudioComponentRegistrar 2>/dev/null

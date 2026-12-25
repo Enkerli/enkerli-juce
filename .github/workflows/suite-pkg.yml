@@ -162,7 +162,7 @@ jobs:
       # One package is installed on the runner and taken off again, end to end: the
       # library component, the uninstaller it puts in the MTILT Suite folder,
       # both places (for me only without sudo, then for everyone, which replaces
-      # my copy), for me only refused once everyone has Flue, then a copy made
+      # my copy), for me only beside it undone, then a copy made
       # by hand and mac-uninstall cleaning it up, gathering it in one place and
       # removing the rest.
       # MTILT_TRASH stands in for Finder, which a runner can't drive.
@@ -201,10 +201,13 @@ jobs:
           grep -q "Flue  *for everyone" "$RUNNER_TEMP/list.txt" || { echo "the uninstaller doesn't see Flue for everyone"; exit 1; }
           ! grep -q "Installed twice" "$RUNNER_TEMP/list.txt" || { echo "installed twice after installing for everyone"; exit 1; }
 
-          # For me only is now refused: Flue is installed for everyone.
-          if installer -pkg "dist/$PIECE.pkg" -target CurrentUserHomeDirectory; then
-            echo "installing for me only went ahead beside the copy for everyone"; exit 1
-          fi
+          # For me only beside everyone's: Installer's window greys it out, but Terminal's
+          # installer doesn't ask the window, so the postinstall sends the new copy for
+          # me to my Trash and everyone's stays.
+          installer -pkg "dist/$PIECE.pkg" -target CurrentUserHomeDirectory
+          ! ls "$HOME/Library/Audio/Plug-Ins/"*/Flue.* "$HOME/Applications/Flue.app" 2>/dev/null || { echo "a copy for me only stayed beside everyone's"; exit 1; }
+          ls /Library/Audio/Plug-Ins/*/Flue.* /Applications/Flue.app > /dev/null || { echo "everyone's Flue went"; exit 1; }
+          ! grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --volume "$HOME" --pkgs)" || { echo "my receipts are still there"; exit 1; }
 
           # A second copy the package didn't make (mac-install, an older package):
           # the uninstaller still finds it and tidies up.
