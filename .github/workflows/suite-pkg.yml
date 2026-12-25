@@ -33,6 +33,8 @@ on:
       - tools/make-pkg
       - tools/mac-uninstall
       - tools/tests/mac-uninstall.sh
+      - tools/third-party/**
+      - tools/tests/third-party.sh
       - tools/ci-builds
       - tools/ci-mac-bundles
       - .github/workflows/suite-pkg.yml
@@ -64,6 +66,8 @@ jobs:
             '["MTILT Suite"] + (if $want == "" then . else ($want | fromjson) as $w | map(select(. as $p | $w | index($p))) end)')" >> "$GITHUB_OUTPUT"
       - name: Uninstaller tests (fake bundles)
         run: tools/tests/mac-uninstall.sh
+      - name: Licence notices tests
+        run: tools/tests/third-party.sh
 
   pkg:
     name: ${{ matrix.piece }}

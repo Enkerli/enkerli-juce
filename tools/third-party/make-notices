@@ -1,0 +1,180 @@
+#!/bin/bash
+# make-notices — write LICENCES.txt for an installer: the licence of each
+# piece's own code, then every piece of third-party code its builds contain,
+# with each one's notice and licence text. make-pkg, make-linux and
+# make-windows call it; it can also be run by hand to read the result.
+#
+#   make-notices OUT.txt                       every piece the installers know (pieces.tsv)
+#   make-notices OUT.txt Flue "Vane FX" ...    only those pieces
+#   make-notices --sources SOURCES.txt OUT.txt ...
+#                                              also list which commit each build came
+#                                              from (ci-builds writes SOURCES.txt), as
+#                                              the AGPLv3 asks for the JUCE-built pieces
+#
+# The lists it reads, beside it:
+#   pieces.tsv       each piece: its repository, its own licence, which third-party groups it carries
+#   components.tsv   the third-party code of each group, with its notice file under texts/
+#   texts/juce/      JUCE's vendored code, written by collect-juce from JUCE's own SPDX list
+#   juce-terms.txt   one paragraph: which of JUCE's licences covers the JUCE-built pieces
+# It stops if collect-juce last ran for another JUCE version than the one
+# cmake/EnkerliPlugin.cmake fetches, so the notices never describe a JUCE the
+# builds don't use.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+die() { printf 'make-notices: %s\n' "$*" >&2; exit 1; }
+SOURCES=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --sources) SOURCES="$2"; shift 2 ;;
+    *) break ;;
+  esac
+done
+[ $# -ge 1 ] || die "usage: make-notices [--sources SOURCES.txt] OUT.txt [PIECE...]"
+[ -z "$SOURCES" ] || [ -s "$SOURCES" ] || SOURCES=""
+OUT="$1"; shift
+
+TAG="$(sed -n '/juce-framework\/JUCE.git/{n;s/.*GIT_TAG *\([^ )]*\).*/\1/p;}' "$HERE/../../cmake/EnkerliPlugin.cmake")"
+HAVE="$(sed -n '1s/^# JUCE \([^:]*\):.*/\1/p' "$HERE/texts/juce/INDEX.tsv")"
+[ "$TAG" = "$HAVE" ] || die "texts/juce is for JUCE $HAVE but the builds fetch $TAG: run tools/third-party/collect-juce"
+
+# python3, or python where only that name exists (Git Bash on Windows).
+PY="$(command -v python3 || command -v python || true)"
+[ -n "$PY" ] || die "needs Python 3"
+MTILT_SOURCES="$SOURCES" "$PY" -I - "$HERE" "$OUT" "$TAG" "$@" <<'PY'
+import os, sys, textwrap
+ORDER_ALL = ["juce", "clap-juce", "dpf", "clap-wrapper", "web", "windows"]
+here, out, tag, wanted = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+
+def rows(name):
+    for line in open(os.path.join(here, name), encoding="utf-8"):
+        if line.strip() and not line.startswith("#"):
+            yield line.rstrip("\n").split("\t")
+
+pieces = [r for r in rows("pieces.tsv")]
+if wanted:
+    # Matched without regard to case or spaces ("Takeplayer", "Vane-FX"), as the
+    # installers' bundle names differ a little between platforms.
+    key = lambda n: "".join(ch for ch in n.lower() if ch.isalnum())
+    by_key = {key(r[0]): r for r in pieces}
+    chosen = []
+    for w in wanted:
+        r = by_key.get(key(w))
+        if r is None:
+            # Never leave a piece out: list it with every group's notices, and say so.
+            print(f"make-notices: {w} is not in pieces.tsv; listed with every notice", file=sys.stderr)
+            r = [w, "Enkerli", "see its repository", " ".join(ORDER_ALL), "Not yet in the suite's licence list; see its own repository."]
+        if r not in chosen:
+            chosen.append(r)
+    pieces = chosen
+ORDER = ["juce", "clap-juce", "dpf", "clap-wrapper", "web", "windows"]
+used = {g for r in pieces for g in r[3].split()}
+groups = [g for g in ORDER if g in used] + sorted(used - set(ORDER))
+
+comps = []                                   # (group, name, version, licence, where, text)
+for r in rows("components.tsv"):
+    comps.append(tuple(r))
+for r in rows(os.path.join("texts", "juce", "INDEX.tsv")):
+    name, version, licence, where, text = r
+    comps.append(("juce", name, version, licence, "JUCE " + tag + ", " + where, text))
+
+own_names = {"CC0-1.0": "CC0 1.0 (public domain)", "Unlicense": "the Unlicense (public domain)",
+             "GPL-3.0-only": "GNU GPL version 3"}
+group_titles = {
+    "juce": "JUCE " + tag + " and the code it contains",
+    "clap-juce": "CLAP for the JUCE-built pieces",
+    "dpf": "DPF, for the pieces built with it",
+    "clap-wrapper": "clap-wrapper, for the DPF pieces' Mac and iPad formats",
+    "web": "The web pages inside the plugins and apps (each page carries only what it uses)",
+    "windows": "Windows installers only",
+}
+w = textwrap.TextWrapper(width=78)
+o = []
+o.append("MTILT SUITE: LICENCES AND NOTICES")
+o.append("")
+o += w.wrap("This file lists the licence of each piece's own code and every piece of "
+            "other people's code that these builds contain, with the notice and licence "
+            "text each one asks to travel with it. It is a record, not legal advice. The "
+            "same overview, with the public-domain material the suite uses, is at "
+            "https://mtilt.ca/doc.html?p=licences")
+o.append("")
+o.append("THE PIECES IN THIS INSTALLER")
+o.append("")
+juce_pieces = []
+for piece, repo, own, gs, *rest in pieces:
+    note = rest[0] if rest else ""
+    built = "JUCE" if "juce" in gs.split() else "DPF"
+    if built == "JUCE":
+        juce_pieces.append(piece)
+    src = f"https://github.com/{repo}" if "/" in repo else "https://github.com/Enkerli"
+    line = f"{piece}: own code under {own_names.get(own, own)}, built with {built}. Source: {src}"
+    o += textwrap.wrap(line, width=78, subsequent_indent="  ")
+    if note:
+        o += textwrap.wrap(note, width=78, initial_indent="  ", subsequent_indent="  ")
+o.append("")
+if juce_pieces:
+    o.append("JUCE")
+    o.append("")
+    o += w.wrap(open(os.path.join(here, "juce-terms.txt"), encoding="utf-8").read().replace("\n", " ").strip())
+    o.append("")
+o.append("SOURCE OF THESE BUILDS")
+o.append("")
+srcfile = os.environ.get("MTILT_SOURCES", "")
+if srcfile:
+    o += w.wrap("Each build in this installer came from the commit below (repository, "
+                "build, GitHub Actions run, commit, date):")
+    o.append("")
+    o += ["  " + l.rstrip() for l in open(srcfile, encoding="utf-8", errors="replace") if l.strip()]
+else:
+    o += w.wrap("Each piece's source is in the repository named above; the installers' "
+                "build records (which commit each build came from) are at "
+                "https://mtilt.ca/downloads/ under sources/.")
+o.append("")
+o += w.wrap(f"The build files are in https://github.com/Enkerli/enkerli-juce (JUCE pieces) and "
+            f"each DPF piece's own repository (DPF pieces); JUCE {tag} is "
+            f"https://github.com/juce-framework/JUCE/tree/{tag}")
+o.append("")
+o.append("WHAT EACH GROUP CONTAINS")
+seen_texts = []
+for g in groups:
+    o.append("")
+    o.append(group_titles.get(g, g).upper())
+    if g == "juce":
+        o.append("  JUCE " + tag + ", Copyright (c) Raw Material Software Limited: AGPL-3.0-only OR the JUCE licence")
+    for c in comps:
+        if c[0] != g:
+            continue
+        o.append(f"  {c[1]} ({c[2]}): {c[3]}. {c[4]}")
+        if c[5] not in seen_texts:
+            seen_texts.append(c[5])
+o.append("")
+# Licence texts that the notices above refer to by name.
+full = []
+if juce_pieces:
+    full.append(("GNU Affero General Public License v3 (one of JUCE's two licences)", "other/agpl-3.0.txt"))
+if any(r[2] == "GPL-3.0-only" for r in pieces):
+    full.append(("GNU General Public License v3 (Flue)", "other/gpl-3.0.txt"))
+if any(c[3] == "Apache-2.0" and c[0] in groups for c in comps):
+    full.append(("Apache License 2.0", "other/apache-2.0.txt"))
+if any(r[2] == "CC0-1.0" for r in pieces):
+    full.append(("CC0 1.0 Universal (the suite's own code)", "other/cc0-1.0.txt"))
+if any(r[2] == "Unlicense" for r in pieces):
+    full.append(("The Unlicense (the suite's own code)", "other/unlicense.txt"))
+if "dpf" in groups:
+    seen_texts.append("other/dpf-formats.txt")
+o.append("=" * 78)
+o.append("NOTICES, ONE PER COMPONENT")
+for t in seen_texts:
+    o.append("")
+    o.append("-" * 78)
+    o.append("[" + t + "]")
+    o.append(open(os.path.join(here, "texts", t), encoding="utf-8", errors="replace").read().rstrip())
+for title, t in full:
+    o.append("")
+    o.append("=" * 78)
+    o.append(title.upper())
+    o.append("=" * 78)
+    o.append(open(os.path.join(here, "texts", t), encoding="utf-8", errors="replace").read().rstrip())
+os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+open(out, "w", encoding="utf-8").write("\n".join(o) + "\n")
+print(f"make-notices: {out} ({len(pieces)} pieces, {len(seen_texts)} notices)")
+PY

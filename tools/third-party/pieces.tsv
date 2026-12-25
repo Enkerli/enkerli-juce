@@ -1,0 +1,26 @@
+# The pieces the installers carry (tools/ci-builds) and what each one's builds contain.
+# Columns, tab-separated:
+#   piece     the name its bundles carry
+#   repo      where its own source is (github.com/...)
+#   own       the licence of its own code (SPDX id)
+#   groups    third-party groups it carries (components.tsv; "juce" means texts/juce/INDEX.tsv)
+#   note      anything a musicker should know about this piece's licence
+Consort	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
+Cushion	Enkerli/Vane	Unlicense	juce clap-juce web windows	
+DrawnQurve	Enkerli/DrawnQurve	CC0-1.0	juce clap-juce web windows	
+Fieldwork	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
+Flue	Enkerli/mtilt-suite	GPL-3.0-only	dpf clap-wrapper web windows	Flue's own code is GPL-3.0: its core (plugins/flue-dpf/core) comes from mvane yard, which is GPL-3.0.
+GloriArp	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
+Menagerie	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
+MIDIcurator	Enkerli/midicurator-plugin	CC0-1.0	juce clap-juce web windows	
+PitchFold	Enkerli/PitchFold	CC0-1.0	juce clap-juce web windows	
+Practise	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
+Progression Studio	Enkerli/progression-studio-plugin	CC0-1.0	juce clap-juce web windows	Its chord-change counts are derived from Impro-Visor's imaginary-book corpus (GPL); no lead sheet is included.
+RND Companion	Enkerli/rnd-companion	Unlicense	juce clap-juce web windows	
+Serpe	Enkerli/rhythm_pattern_explorer	CC0-1.0	juce clap-juce web windows	
+Suite Workspace	Enkerli/workspace-plugin	Unlicense	juce clap-juce web windows	
+TakePlayer	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
+Trace	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
+Twirl	Enkerli/twirl-dpf	CC0-1.0	dpf clap-wrapper web windows	
+Vane	Enkerli/Vane	Unlicense	juce clap-juce web windows	Its factory samples and wavetables are CC0 (Assets/transients/SOURCES.md in Vane).
+Vane FX	Enkerli/Vane	Unlicense	juce clap-juce web windows	

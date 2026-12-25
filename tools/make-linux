@@ -190,6 +190,17 @@ desktop() {   # name exec
   printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s, from the MTILT Suite\nExec="%s"\nIcon=audio-x-generic\nTerminal=false\nCategories=AudioVideo;Audio;Music;\n' "$1" "$1" "$2"
 }
 
+# LICENCES.txt for what this package holds: each piece's own licence and the
+# third-party notices its builds need (tools/third-party/make-notices).
+notices() {   # out
+  local names=()
+  while IFS="$(printf '\t')" read -r _ piece; do names+=("$piece"); done < "$STAGE/pieces.txt"
+  # Which commit each build came from (ci-builds' SOURCES.txt in the folders given).
+  local d src="$WORK/sources.txt"; : > "$src"
+  for d in "${DIRS[@]}"; do [ -f "$d/SOURCES.txt" ] && cat "$d/SOURCES.txt" >> "$src"; done
+  "$HERE/third-party/make-notices" --sources "$src" "$1" "${names[@]}" >/dev/null || die "make-notices failed"
+}
+
 # ── The .deb ──────────────────────────────────────────────────────────────
 # The command on the PATH: a script that starts the app by its full path, not a
 # link. A DPF app finds its page from the path it was started by, and a link
@@ -208,6 +219,9 @@ build_deb() {
     launcher "/usr/lib/$ID_PREFIX/$s/$piece" > "$root/usr/bin/$s"; chmod 755 "$root/usr/bin/$s"
     desktop "$piece" "/usr/lib/$ID_PREFIX/$s/$piece" > "$root/usr/share/applications/com.enkerli.$s.desktop"
   done < "$STAGE/pieces.txt"
+  # The licences and third-party notices, where Debian keeps them (tools/third-party).
+  mkdir -p "$root/usr/share/doc/$pkg"
+  notices "$root/usr/share/doc/$pkg/copyright"
   local files=() deps
   while IFS= read -r -d '' f; do files+=("$f"); done < <(find "$root/usr" -type f -print0)
   deps="$(depends_for "${files[@]}")"
@@ -464,6 +478,7 @@ fi
 SH
   chmod 755 "$dir/install.sh"
   cp "$HERE/linux-uninstall" "$dir/uninstall.sh" && chmod 755 "$dir/uninstall.sh"
+  notices "$dir/LICENCES.txt"
   {
     printf '%s %s for Linux (x86_64)\n\n' "$TITLE" "$VERSION"
     printf 'Holds: %s\n\n' "$(cut -f2 "$STAGE/pieces.txt" | paste -sd, - | sed 's/,/, /g')"
@@ -487,7 +502,12 @@ SH
     printf '  for LV2 start the host with LV2_PATH="$PWD/lv2:$LV2_PATH".\n'
     printf '  ./install.sh --check first tells you whether anything is missing.\n\n'
     printf 'On Debian or Ubuntu the .deb of the same name installs everything through apt.\n'
-    printf 'The plug-in UIs are web views: they need WebKitGTK (libwebkit2gtk-4.1-0 or -4.0-37) and GTK 3.\n'
+    printf 'The plug-in UIs are web views: they need WebKitGTK (libwebkit2gtk-4.1-0 or -4.0-37) and GTK 3.\n\n'
+    printf 'Licences\n'
+    printf '  LICENCES.txt: each piece'"'"'s own licence (public domain, except Flue: GPL-3.0)\n'
+    printf '  and the notices of the other people'"'"'s code the builds contain.\n'
+    printf '  Pieces built with JUCE use it under the AGPLv3: each such build as a whole is AGPLv3.\n'
+    printf '  Overview: https://mtilt.ca/doc.html?p=licences\n'
   } > "$dir/README.txt"
   tar -C "$WORK/tar" -czf "$OUT/$name-linux-x86_64.tar.gz" "$name"
   say "built $name-linux-x86_64.tar.gz"

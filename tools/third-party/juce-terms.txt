@@ -1,0 +1,10 @@
+The pieces marked "built with JUCE" contain JUCE, Copyright (c) Raw Material
+Software Limited, which offers it under the GNU Affero General Public License
+version 3 (AGPLv3) or its own JUCE licence. These builds use JUCE under the
+AGPLv3, whose text is at the end of this file. So each of these builds, as a
+whole, can be used, changed and shared under the AGPLv3, and its complete
+source is public: the piece's repository at the commit listed under "Source of
+these builds", enkerli-juce (the build files) and JUCE at the tag named below.
+The pieces' own code stays public domain (Flue's: GPL-3.0) wherever it is used
+apart from JUCE. The pieces built with DPF contain no JUCE and carry no such
+condition: their third-party code only asks that its notices travel with it.

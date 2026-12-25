@@ -280,6 +280,15 @@ LIBID="$ID_PREFIX.library"
 mkdir -p "$WORK/stage/library/MTILT Suite" "$WORK/scripts-lib"
 cp "$HERE/mac-uninstall" "$WORK/stage/library/MTILT Suite/Uninstall MTILT Suite.command"
 chmod 755 "$WORK/stage/library/MTILT Suite/Uninstall MTILT Suite.command"
+# Beside it, the licences of what this package holds and the third-party
+# notices its builds need (tools/third-party).
+NOTICE_PIECES=()
+while IFS= read -r p; do NOTICE_PIECES+=("$p"); done < <(cut -f1 "$WORK/made" | awk '!seen[$0]++')
+# Which commit each build came from (ci-builds' SOURCES.txt in the folders given).
+: > "$WORK/sources.txt"
+for d in "${DIRS[@]}"; do [ -f "$d/SOURCES.txt" ] && cat "$d/SOURCES.txt" >> "$WORK/sources.txt"; done
+"$HERE/third-party/make-notices" --sources "$WORK/sources.txt" "$WORK/stage/library/MTILT Suite/Licences and notices.txt" \
+  ${NOTICE_PIECES[@]+"${NOTICE_PIECES[@]}"} >/dev/null || die "make-notices failed"
 cat > "$WORK/scripts-lib/postinstall" <<'SH'
 #!/bin/sh
 # The suite library's folders, for the person installing; nothing already there is changed.
@@ -302,6 +311,7 @@ if [ "$(id -u)" = 0 ] && [ -f "$home/Applications/MTILT Suite/Uninstall MTILT Su
   while [ -e "$dest" ]; do dest="$trash/Uninstall MTILT Suite $i.command"; i=$((i + 1)); done
   run_as mkdir -p "$trash"
   mv "$home/Applications/MTILT Suite/Uninstall MTILT Suite.command" "$dest"
+  rm -f "$home/Applications/MTILT Suite/Licences and notices.txt"
   rmdir "$home/Applications/MTILT Suite" 2>/dev/null
   run_as pkgutil --volume "$home" --forget com.enkerli.suite.library >/dev/null 2>&1
 fi
@@ -367,6 +377,14 @@ MTILT library (ticked, first in Customize) makes the suite library's folders
 for you, where every piece keeps your takes, styles and choices, and puts
 "Uninstall MTILT Suite.command" in an MTILT Suite folder of the Applications
 folder you chose.
+
+LICENCES
+Each piece's own code is public domain (CC0 or the Unlicense), except
+Flue's, which is GPL-3.0. The builds also contain other people's code under
+its own licences: the pieces built with JUCE use it under the AGPLv3, so
+each of those builds as a whole is AGPLv3, with its source public. MTILT library
+puts "Licences and notices.txt", with all of it, in the MTILT Suite folder;
+the overview is at https://mtilt.ca/doc.html?p=licences
 
 UNINSTALLING
 Double-click Uninstall MTILT Suite.command; it opens in Terminal. It shows

@@ -36,6 +36,8 @@ on:
       - tools/make-linux
       - tools/linux-uninstall
       - tools/tests/linux-uninstall.sh
+      - tools/third-party/**
+      - tools/tests/third-party.sh
       - tools/make-windows
       - tools/ci-builds
       - .github/workflows/installers-linux-windows.yml
@@ -70,6 +72,8 @@ jobs:
           echo "version=$(date -u +%Y.%m.%d).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
       - name: Uninstaller tests (fake plug-ins)
         run: tools/tests/linux-uninstall.sh
+      - name: Licence notices tests
+        run: tools/tests/third-party.sh
 
   linux:
     name: Linux ${{ matrix.piece }}

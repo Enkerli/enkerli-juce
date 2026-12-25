@@ -1,0 +1,4 @@
+SQLite (inside sql.js)
+https://sqlite.org/copyright.html
+The SQLite source code is in the public domain: its authors have disclaimed
+copyright to it.

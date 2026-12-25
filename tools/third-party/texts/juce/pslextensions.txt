@@ -1,0 +1,2 @@
+--- modules/juce_audio_processors_headless/format_types/pslextensions ---
+Vendored at modules/juce_audio_processors_headless/format_types/pslextensions in the JUCE source tree; PreSonus distributed these extension headers without version information
