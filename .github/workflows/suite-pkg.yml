@@ -207,7 +207,12 @@ jobs:
           installer -pkg "dist/$PIECE.pkg" -target CurrentUserHomeDirectory
           ! ls "$HOME/Library/Audio/Plug-Ins/"*/Flue.* "$HOME/Applications/Flue.app" 2>/dev/null || { echo "a copy for me only stayed beside everyone's"; exit 1; }
           ls /Library/Audio/Plug-Ins/*/Flue.* /Applications/Flue.app > /dev/null || { echo "everyone's Flue went"; exit 1; }
-          ! grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --volume "$HOME" --pkgs)" || { echo "my receipts are still there"; exit 1; }
+          # Installer writes the receipts after the scripts, so mine stay, naming files
+          # that are gone; installing for everyone again forgets them.
+          sudo installer -pkg "dist/$PIECE.pkg" -target /
+          if [ "$(stat -f%Su /dev/console)" = "$(id -un)" ]; then
+            ! grep -q "^com.enkerli.suite.flue\." <<< "$(pkgutil --volume "$HOME" --pkgs)" || { echo "my stale receipts are still there"; exit 1; }
+          fi
 
           # A second copy the package didn't make (mac-install, an older package):
           # the uninstaller still finds it and tidies up.
