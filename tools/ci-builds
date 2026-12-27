@@ -21,7 +21,8 @@
 #
 # A name after DIR can be a piece ("Vane FX"), a repo ("Vane") or an
 # artifact name; asking for one piece downloads the whole artifact it comes
-# in (Vane's holds Vane, Vane FX and Cushion), and the installer tools pick
+# in (Vane's holds Vane, Vane FX and Cushion; Swoop's holds Swoop and
+# SwoopMIDI, its MIDI-effect version), and the installer tools pick
 # the piece out with --only. The default platform is mac.
 #
 # Each artifact lands in DIR/<artifact>, zips inside it unpacked (the Mac
@@ -47,6 +48,8 @@ Practice           | Enkerli/mtilt-suite               | practice-macos         
 Progression Studio | Enkerli/progression-studio-plugin | progression-studio-plugin-macOS-bundles,progression-studio-plugin-macOS | progression-studio-plugin-Linux | progression-studio-plugin-Windows
 RND Companion      | Enkerli/rnd-companion             | rnd-companion-macOS-bundles,rnd-companion-macOS                 | rnd-companion-Linux             | rnd-companion-Windows
 Serpe              | Enkerli/rhythm_pattern_explorer   | rhythm_pattern_explorer-macOS-bundles,rhythm_pattern_explorer-macOS | rhythm_pattern_explorer-Linux | rhythm_pattern_explorer-Windows
+Swoop              | Enkerli/mtilt-suite               | swoop-macos                                                     | swoop-linux                     | swoop-windows
+SwoopMIDI          | Enkerli/mtilt-suite               | swoop-macos                                                     | swoop-linux                     | swoop-windows
 Suite Workspace    | Enkerli/workspace-plugin          | workspace-plugin-macOS-bundles,workspace-plugin-macOS           | workspace-plugin-Linux          | workspace-plugin-Windows
 TakePlayer         | Enkerli/mtilt-suite               | takeplayer-macos                                                | takeplayer-linux                | takeplayer-windows
 Trace              | Enkerli/mtilt-suite               | trace-macos                                                     | trace-linux                     | trace-windows
