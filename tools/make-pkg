@@ -204,6 +204,12 @@ if [ "$(id -u)" = 0 ]; then
           ;;
       esac
     fi
+    # A receipt for you only whose files are gone: Installer writes a package's
+    # receipt after its scripts run, so the Terminal case below leaves one behind
+    # (CI run 51741719341). Installing for everyone forgets it.
+    if [ -d "$home" ] && [ ! -e "$old" ]; then
+      sudo -u "$who" pkgutil --volume "$home" --forget "$ID" >/dev/null 2>&1
+    fi
   fi
 fi
 # Installing for you only beside a copy for everyone: Installer's window greys
