@@ -171,10 +171,10 @@ version_newer() {   # a b → 0 when version a is newer than b (both set, differ
 # The suite's pieces: the ones CI builds (tools/ci-builds' table; the tests
 # check the two lists agree), and the ones built only on Alex's Mac.
 KNOWN=("Consort" "Cushion" "DrawnQurve" "Fieldwork" "Flue" "GloriArp" "Menagerie" "MIDIcurator" "PitchFold"
-       "Practise" "Progression Studio" "RND Companion" "Serpe" "Suite Workspace" "Swoop" "SwoopMIDI" "TakePlayer"
+       "Practice" "Progression Studio" "RND Companion" "Serpe" "Suite Workspace" "Swoop" "SwoopMIDI" "TakePlayer"
        "Trace" "Twirl" "Vane" "Vane FX"
        "Frankensax" "Frankensax FX")
-RETIRED=("Consort Next")
+RETIRED=("Consort Next" "Practise")
 kind_of() {   # bundle name → piece, retired, test or other
   local k n; n="$(norm "$1")"
   for k in "${KNOWN[@]}"; do [ "$(norm "$k")" = "$n" ] && { echo piece; return; }; done

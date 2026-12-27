@@ -13,7 +13,7 @@
 #   suite-build --status [repo[,repo...]]
 #
 # <repo> is a manifest alias below (midicurator, proggenie, pitchfold, vane,
-# cushion, serpe, drawnqurve, workspace, rnd, flue, consort, gloriarp, takeplayer, fieldwork, trace, practise, menagerie, swoop, twirl — `--list`, plus
+# cushion, serpe, drawnqurve, workspace, rnd, flue, consort, gloriarp, takeplayer, fieldwork, trace, practice, menagerie, swoop, twirl — `--list`, plus
 # any from suite-build.local, below), a COMMA-separated list of aliases (e.g.
 # `drawnqurve,serpe,proggenie` — no spaces), or "all". A list of 2+ aliases
 # gets the same keep-going-and-summarize behavior as "all", just scoped to
@@ -103,7 +103,7 @@
 # checkout won't always have every sibling yet — then prints a pass/fail
 # summary and exits non-zero if anything failed.
 #
-# Eleven plug-ins (MIDIcurator, Progression Studio, Flue, Consort, GloriArp, Take Player, Fieldwork, Trace, Practise, Menagerie, Swoop) commit their
+# Eleven plug-ins (MIDIcurator, Progression Studio, Flue, Consort, GloriArp, Take Player, Fieldwork, Trace, Practice, Menagerie, Swoop) commit their
 # WebUI bundle instead of building it live — the trap that shipped GloriArp two
 # weeks stale twice in July 2026. This script ALWAYS regenerates it first for
 # those, every invocation, so that trap can't recur through this entry point.
@@ -120,7 +120,7 @@
 # Twirl (twirl-dpf), Consort (music-suite/plugins/consort-dpf), GloriArp
 # (music-suite/plugins/gloriarp-dpf), the Take Player
 # (music-suite/plugins/takeplayer-dpf), Fieldwork (music-suite/plugins/fieldwork-dpf), Trace
-# (music-suite/plugins/trace-dpf), Practise (music-suite/plugins/practise-dpf), Menagerie
+# (music-suite/plugins/trace-dpf), Practice (music-suite/plugins/practice-dpf), Menagerie
 # (music-suite/plugins/menagerie-dpf), Swoop (music-suite/plugins/swoop-dpf) and Flue (music-suite/plugins/flue-dpf),
 # DPF plug-ins, are ten: their
 # apple/build.sh use clap-wrapper. (Consort was a JUCE
@@ -236,14 +236,14 @@ plugin_spec() {
     takeplayer)  printf '%s\n' "music-suite/plugins/takeplayer-dpf|script|TkPl|TakePlayer|TakePlayer|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     fieldwork)   printf '%s\n' "music-suite/plugins/fieldwork-dpf|script|Fldw|Fieldwork|Fieldwork|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     trace)       printf '%s\n' "music-suite/plugins/trace-dpf|script|Trce|Trace|Trace|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
-    practise)    printf '%s\n' "music-suite/plugins/practise-dpf|script|Prct|Practise|Practise|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
+    practice)    printf '%s\n' "music-suite/plugins/practice-dpf|script|Prct|Practice|Practice|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     menagerie)   printf '%s\n' "music-suite/plugins/menagerie-dpf|script|Mnag|Menagerie|Menagerie|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     # Swoop's apple/build.sh builds and installs Swoop MIDI (aumi Swpm, SwoopMIDI.*) beside it.
     swoop)       printf '%s\n' "music-suite/plugins/swoop-dpf|script|Swop|Swoop|Swoop|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     *) declare -F local_plugin_spec >/dev/null && local_plugin_spec "$1" || return 1 ;;
   esac
 }
-ORDER=(midicurator proggenie pitchfold vane cushion serpe drawnqurve workspace rnd flue consort gloriarp takeplayer fieldwork trace practise menagerie swoop twirl)
+ORDER=(midicurator proggenie pitchfold vane cushion serpe drawnqurve workspace rnd flue consort gloriarp takeplayer fieldwork trace practice menagerie swoop twirl)
 LOCAL_ORDER=()
 if [ -f "$SUITE_ROOT/suite-build.local" ]; then
   # shellcheck source=/dev/null
