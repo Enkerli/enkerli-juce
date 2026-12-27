@@ -47,6 +47,7 @@ Practise           | Enkerli/mtilt-suite               | practise-macos         
 Progression Studio | Enkerli/progression-studio-plugin | progression-studio-plugin-macOS-bundles,progression-studio-plugin-macOS | progression-studio-plugin-Linux | progression-studio-plugin-Windows
 RND Companion      | Enkerli/rnd-companion             | rnd-companion-macOS-bundles,rnd-companion-macOS                 | rnd-companion-Linux             | rnd-companion-Windows
 Serpe              | Enkerli/rhythm_pattern_explorer   | rhythm_pattern_explorer-macOS-bundles,rhythm_pattern_explorer-macOS | rhythm_pattern_explorer-Linux | rhythm_pattern_explorer-Windows
+Swoop              | Enkerli/mtilt-suite               | swoop-macos                                                     | swoop-linux                     | swoop-windows
 Suite Workspace    | Enkerli/workspace-plugin          | workspace-plugin-macOS-bundles,workspace-plugin-macOS           | workspace-plugin-Linux          | workspace-plugin-Windows
 TakePlayer         | Enkerli/mtilt-suite               | takeplayer-macos                                                | takeplayer-linux                | takeplayer-windows
 Trace              | Enkerli/mtilt-suite               | trace-macos                                                     | trace-linux                     | trace-windows
