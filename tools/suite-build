@@ -238,6 +238,7 @@ plugin_spec() {
     trace)       printf '%s\n' "music-suite/plugins/trace-dpf|script|Trce|Trace|Trace|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     practise)    printf '%s\n' "music-suite/plugins/practise-dpf|script|Prct|Practise|Practise|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     menagerie)   printf '%s\n' "music-suite/plugins/menagerie-dpf|script|Mnag|Menagerie|Menagerie|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
+    # Swoop's apple/build.sh builds and installs Swoop MIDI (aumi Swpm, SwoopMIDI.*) beside it.
     swoop)       printf '%s\n' "music-suite/plugins/swoop-dpf|script|Swop|Swoop|Swoop|node WebUI/build.mjs && bash apple/build.sh|0|-|-" ;;
     *) declare -F local_plugin_spec >/dev/null && local_plugin_spec "$1" || return 1 ;;
   esac

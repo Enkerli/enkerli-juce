@@ -19,6 +19,7 @@ Progression Studio	Enkerli/progression-studio-plugin	CC0-1.0	juce clap-juce web 
 RND Companion	Enkerli/rnd-companion	Unlicense	juce clap-juce web windows	
 Serpe	Enkerli/rhythm_pattern_explorer	CC0-1.0	juce clap-juce web windows	
 Swoop	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
+SwoopMIDI	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	Swoop's MIDI-effect version (Swoop MIDI): the same code, no sound of its own.
 Suite Workspace	Enkerli/workspace-plugin	Unlicense	juce clap-juce web windows	
 TakePlayer	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
 Trace	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
