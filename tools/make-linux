@@ -42,7 +42,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 ID_PREFIX="enkerli"
-RETIRED=("Consort Next")
+RETIRED=("Consort Next" "Progression Studio")   # Progression Studio: ProgGenie since 2026-12-28
 
 die() { printf 'make-linux: %s\n' "$*" >&2; exit 1; }
 say() { printf '== %s\n' "$*"; }

@@ -46,7 +46,7 @@ Menagerie          | Enkerli/mtilt-suite               | menagerie-macos        
 MIDIcurator        | Enkerli/midicurator-plugin        | midicurator-plugin-macOS-bundles,midicurator-plugin-macOS       | midicurator-plugin-Linux        | midicurator-plugin-Windows
 PitchFold          | Enkerli/PitchFold                 | PitchFold-macOS-bundles,PitchFold-macOS                         | PitchFold-Linux                 | PitchFold-Windows
 Practice           | Enkerli/mtilt-suite               | practice-macos                                                  | practice-linux                  | practice-windows
-Progression Studio | Enkerli/mtilt-suite               | proggenie-macos                                                 | proggenie-linux                 | proggenie-windows
+ProgGenie          | Enkerli/mtilt-suite               | proggenie-macos                                                 | proggenie-linux                 | proggenie-windows
 RND Companion      | Enkerli/rnd-companion             | rnd-companion-macOS-bundles,rnd-companion-macOS                 | rnd-companion-Linux             | rnd-companion-Windows
 Serpe              | Enkerli/rhythm_pattern_explorer   | rhythm_pattern_explorer-macOS-bundles,rhythm_pattern_explorer-macOS | rhythm_pattern_explorer-Linux | rhythm_pattern_explorer-Windows
 Swoop              | Enkerli/mtilt-suite               | swoop-macos                                                     | swoop-linux                     | swoop-windows

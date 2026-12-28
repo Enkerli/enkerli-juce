@@ -176,11 +176,11 @@ version_newer() {   # a b → 0 when version a is newer than b (both set, differ
 # Mac table or misses a name in third-party/pieces.tsv, so a piece added to
 # the installers has to be added here in the same change.
 KNOWN=("Consort" "Cushion" "DrawnQurve" "Fieldwork" "Flue" "GloriArp" "Lab" "Menagerie" "MIDIcurator" "PitchFold"
-       "Practice" "Progression Studio" "RND Companion" "Serpe" "Suite Workspace" "Swoop" "SwoopMIDI" "TakePlayer"
+       "Practice" "ProgGenie" "RND Companion" "Serpe" "Suite Workspace" "Swoop" "SwoopMIDI" "TakePlayer"
        "Trace" "Twirl" "Vane" "Vane FX")
 LOCAL_ONLY=("Frankensax" "Frankensax FX")   # built only on Alex's Mac, never by CI
 KNOWN+=("${LOCAL_ONLY[@]}")
-RETIRED=("Consort Next" "Practise")
+RETIRED=("Consort Next" "Practise" "Progression Studio")   # Progression Studio: ProgGenie since 2026-12-28
 # A piece newer than this copy of the uninstaller is still a piece: the
 # installer package leaves a receipt for every bundle it puts in
 # (com.enkerli.suite.<piece>.<format>), so a name with a receipt counts too.

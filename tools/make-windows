@@ -61,7 +61,7 @@
 set -euo pipefail
 TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-RETIRED=("Consort Next")
+RETIRED=("Consort Next" "Progression Studio")   # Progression Studio: ProgGenie since 2026-12-28
 die() { printf 'make-windows: %s\n' "$*" >&2; exit 1; }
 say() { printf '== %s\n' "$*"; }
 slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//'; }

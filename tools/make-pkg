@@ -68,7 +68,7 @@
 # codesign, notarytool, stapler).
 set -euo pipefail
 
-RETIRED=("Consort Next")
+RETIRED=("Consort Next" "Progression Studio")   # Progression Studio: ProgGenie since 2026-12-28
 ID_PREFIX="com.enkerli.suite"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -334,6 +334,28 @@ if [ "$(id -u)" = 0 ] && [ -f "$home/Applications/MTILT Suite/Uninstall MTILT Su
   rmdir "$home/Applications/MTILT Suite" 2>/dev/null
   run_as pkgutil --volume "$home" --forget com.enkerli.suite.library >/dev/null 2>&1
 fi
+# Bundles under a name the suite no longer ships because the piece was renamed ("Progression Studio" is
+# ProgGenie since 2026-12-28): the same ids under two names would show twice in hosts. To the person's Trash,
+# from everyone's folders (installing for everyone) and their own, with the old receipts forgotten.
+trash="$home/.Trash"
+for name in "Progression Studio"; do
+  for p in "/Library/Audio/Plug-Ins/Components/$name.component" "/Library/Audio/Plug-Ins/VST3/$name.vst3" \
+           "/Library/Audio/Plug-Ins/CLAP/$name.clap" "/Applications/$name.app" \
+           "$home/Library/Audio/Plug-Ins/Components/$name.component" "$home/Library/Audio/Plug-Ins/VST3/$name.vst3" \
+           "$home/Library/Audio/Plug-Ins/CLAP/$name.clap" "$home/Applications/$name.app"; do
+    [ -e "$p" ] || continue
+    case "$p" in /Library/*|/Applications/*) [ "$(id -u)" = 0 ] || continue ;; esac
+    base="$(basename "$p")"; dest="$trash/$base"; i=2
+    while [ -e "$dest" ]; do dest="$trash/${base%.*} $i.${base##*.}"; i=$((i + 1)); done
+    run_as mkdir -p "$trash"
+    if mv "$p" "$dest" && [ "$(id -u)" = 0 ]; then chown -R "$who" "$dest" 2>/dev/null; fi
+  done
+  slug="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')"
+  for f in au vst3 clap app; do
+    [ "$(id -u)" = 0 ] && pkgutil --forget "com.enkerli.suite.$slug.$f" >/dev/null 2>&1
+    run_as pkgutil --volume "$home" --forget "com.enkerli.suite.$slug.$f" >/dev/null 2>&1
+  done
+done
 lib="$home/Library/Application Support/MTILT/Library"
 run_as mkdir -p "$lib/items" "$lib/changes" "$home/Music/MTILT/Takes"
 if [ ! -e "$lib/About this folder.txt" ]; then
