@@ -115,22 +115,61 @@ bundle "$T/home/Library/Audio/Plug-Ins/VST3/ProgGeny.vst3" com.enkerli.proggeny 
 bundle "$T/root/Library/Audio/Plug-Ins/VST3/Consort Next.vst3" com.enkerli.consortnext 0.1.0 202612010000
 bundle "$T/home/Library/Audio/Plug-Ins/VST3/Frankensax.vst3" com.enkerli.frankensax 0.1.1 202612010000
 out="$(run --list)"
-check "list: strays named with what they are" 'grep -q "Vane Test NoMidiOut  *a test build" <<< "$out" && grep -q "ProgGeny  *not one of" <<< "$out" && grep -q "Consort Next  *a name the suite no longer ships" <<< "$out"'
+check "list: strays named with what they are" 'grep -q "Vane Test NoMidiOut  *a test build" <<< "$out" && grep -q "ProgGeny  *a name this uninstaller doesn.t know" <<< "$out" && grep -q "Consort Next  *a name the suite no longer ships" <<< "$out"'
 check "list: Frankensax is a piece" '! grep -q "Frankensax  *not" <<< "$out"'
 printf 'tests\n' | run --strays > /dev/null
 check "strays, tests only: the test build goes, the rest stays" '[ ! -e "$T/home/Library/Audio/Plug-Ins/Components/Vane Test NoMidiOut.component" ] && [ -d "$T/home/Library/Audio/Plug-Ins/VST3/ProgGeny.vst3" ]'
 printf 'proggeny\n' | run --strays > /dev/null
 check "strays by name" '[ ! -e "$T/home/Library/Audio/Plug-Ins/VST3/ProgGeny.vst3" ] && [ -d "$T/root/Library/Audio/Plug-Ins/VST3/Consort Next.vst3" ]'
+bundle "$T/home/Library/Audio/Plug-Ins/VST3/Mystery.vst3" com.enkerli.mystery 0.1.0 202612010000
 run --strays --yes > /dev/null
-check "strays --yes: all of them, pieces untouched" '[ ! -e "$T/root/Library/Audio/Plug-Ins/VST3/Consort Next.vst3" ] && [ -d "$T/home/Library/Audio/Plug-Ins/VST3/Frankensax.vst3" ] && [ -d "$T/home/Library/Audio/Plug-Ins/VST3/Consort.vst3" ]'
+check "strays --yes: test builds and old names go, pieces untouched" '[ ! -e "$T/root/Library/Audio/Plug-Ins/VST3/Consort Next.vst3" ] && [ -d "$T/home/Library/Audio/Plug-Ins/VST3/Frankensax.vst3" ] && [ -d "$T/home/Library/Audio/Plug-Ins/VST3/Consort.vst3" ]'
+check "strays --yes: a name it doesn't know stays" '[ -d "$T/home/Library/Audio/Plug-Ins/VST3/Mystery.vst3" ]'
+bundle "$T/home/Library/Audio/Plug-Ins/Components/Vane Test Two.component" com.enkerli.vanetest2 0.1.0 202612010000
+printf 'all\n' | run --strays > /dev/null
+check "strays all: test build goes, a name it doesn't know stays" '[ ! -e "$T/home/Library/Audio/Plug-Ins/Components/Vane Test Two.component" ] && [ -d "$T/home/Library/Audio/Plug-Ins/VST3/Mystery.vst3" ]'
+
+# A piece newer than this uninstaller: the package's receipt makes it a piece.
+setup
+bundle "$T/root/Library/Audio/Plug-Ins/VST3/Brand New.vst3" com.enkerli.brandnew 0.1.0 202612010000
+printf 'com.enkerli.suite.library\ncom.enkerli.suite.brand-new.vst3\n' > "$T/receipts"
+out="$(MTILT_RECEIPTS="$T/receipts" run --list)"
+check "a name with a package receipt is a piece" 'grep -q "Brand New  *for everyone" <<< "$out" && ! grep -q "Brand New  *a name" <<< "$out"'
+MTILT_RECEIPTS="$T/receipts" run --strays --yes > /dev/null
+check "strays leave a piece with a receipt alone" '[ -d "$T/root/Library/Audio/Plug-Ins/VST3/Brand New.vst3" ]'
+
+# The pieces on Alex's Mac on Dec 28: all of them pieces, no strays;
+# GloriArp in both places, the newer (0.2.0, for you only) kept.
+setup
+for p in Swoop SwoopMIDI Fieldwork Menagerie Trace Lab Practice "Progression Studio" Cushion Frankensax "Frankensax FX"; do
+  bundle "$T/home/Library/Audio/Plug-Ins/CLAP/$p.clap" "com.enkerli.$(tr -cd 'a-zA-Z' <<< "$p")" 0.1.0 202612200000
+done
+bundle "$T/home/Library/Audio/Plug-Ins/Components/GloriArp.component" com.enkerli.gloriarp 0.2.0 202612280000
+bundle "$T/root/Library/Audio/Plug-Ins/Components/GloriArp.component" com.enkerli.gloriarp 0.1.0 202612200000
+bundle "$T/root/Applications/GloriArp.app" com.enkerli.gloriarp.app 0.1.0 202612200000
+out="$(run --list)"
+check "every piece of the suite is a piece (no strays)" '! grep -q "Not pieces" <<< "$out"'
+check "duplicates say which copy stays" 'grep -q "GloriArp AU  *keeps 0.2.0, for you only" <<< "$out"'
+run --duplicates --yes > /dev/null
+check "duplicates keep the newer GloriArp" '[ -d "$T/home/Library/Audio/Plug-Ins/Components/GloriArp.component" ] && [ ! -e "$T/root/Library/Audio/Plug-Ins/Components/GloriArp.component" ] && [ -d "$T/root/Applications/GloriArp.app" ]'
 check "nothing says Logic" '! grep -q Logic "$U"'
 
-# The known pieces cover everything CI builds for the Mac.
-if [ -x "$HERE/../ci-builds" ] && command -v jq >/dev/null; then
-  missing=""
-  while IFS= read -r p; do grep -q "\"$p\"" "$U" || missing="$missing $p"; done < <("$HERE/../ci-builds" --list --platform mac | jq -r '.[]')
-  check "KNOWN lists every piece in ci-builds${missing:+ (missing:$missing)}" '[ -z "$missing" ]'
-fi
+# The known pieces are exactly what CI builds for the Mac (ci-builds) and
+# what the licence table lists (third-party/pieces.tsv), plus the pieces
+# built only on Alex's Mac (LOCAL_ONLY). Read from the arrays themselves,
+# not a grep of the whole file, so a name in a comment doesn't count.
+array() { sed -n "/^$1=(/,/)/p" "$U" | grep -o '"[^"]*"' | tr -d '"' | sort; }
+known="$(array KNOWN)"; local_only="$(array LOCAL_ONLY)"
+ci="$("$HERE/../ci-builds" --list --platform mac | tr -d '[]' | tr ',' '\n' | tr -d '"' | grep . | sort)"
+tsv="$(grep -v '^#' "$HERE/../third-party/pieces.tsv" | cut -f1 | grep . | sort)"
+check "KNOWN read from the script" '[ "$(wc -l <<< "$known")" -gt 10 ] && [ -n "$local_only" ]'
+check "ci-builds read" '[ "$(wc -l <<< "$ci")" -gt 10 ]'
+missing="$(comm -23 <(printf '%s\n' "$ci") <(printf '%s\n' "$known"))"
+check "KNOWN lists every piece in ci-builds${missing:+ (missing: $(paste -sd, - <<< "$missing"))}" '[ -z "$missing" ]'
+extra="$(comm -23 <(printf '%s\n' "$known") <(printf '%s\n%s\n' "$ci" "$local_only" | sort))"
+check "KNOWN lists nothing CI doesn't build, but for LOCAL_ONLY${extra:+ (extra: $(paste -sd, - <<< "$extra"))}" '[ -z "$extra" ]'
+missing="$(comm -23 <(printf '%s\n' "$tsv") <(printf '%s\n' "$known"))"
+check "KNOWN lists every piece in pieces.tsv${missing:+ (missing: $(paste -sd, - <<< "$missing"))}" '[ -z "$missing" ]'
 
 check "bad --where refused" '! run --where nowhere --list 2>/dev/null'
 check "--keep needs --duplicates" '! run --keep home --all 2>/dev/null'

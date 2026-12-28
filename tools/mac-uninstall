@@ -50,11 +50,14 @@
 # in Terminal, macOS's own password window when there is no Terminal (--gui).
 #
 # Strays: bundles of ours that are not one of the suite's pieces (KNOWN below,
-# the pieces CI builds plus ones built only on your Mac, like Frankensax):
-# test builds (a name with Test, Probe, Pilot, Debug, Demo, Example or
-# Sandbox in it), names the suite no longer ships (Consort Next), and
-# anything else of ours with a name it doesn't know (an older name, say).
-# --list names them; --strays lists them and asks which go to the Trash.
+# the pieces CI builds plus ones built only on your Mac, like Frankensax, and
+# any piece the installer package left a receipt for): test builds (a name
+# with Test, Probe, Pilot, Debug, Demo, Example or Sandbox in it), names the
+# suite no longer ships (Consort Next), and anything else of ours with a name
+# it doesn't know (an older name, or a piece newer than this copy of the
+# uninstaller). --list names them; --strays lists them and asks which go to
+# the Trash. A name it doesn't know goes only when you type that name: "all"
+# and --yes take the test builds and old names, never those.
 #
 # What counts as a piece: a bundle whose id starts with com.enkerli. (read
 # from its Info.plist) in one of the places above. Nobody else's bundle is
@@ -168,20 +171,34 @@ version_newer() {   # a b → 0 when version a is newer than b (both set, differ
     exit 1 }'
 }
 
-# The suite's pieces: the ones CI builds (tools/ci-builds' table; the tests
-# check the two lists agree), and the ones built only on Alex's Mac.
+# The suite's pieces: the ones CI builds, and the ones built only on Alex's
+# Mac. tools/tests/mac-uninstall.sh fails when KNOWN differs from ci-builds'
+# Mac table or misses a name in third-party/pieces.tsv, so a piece added to
+# the installers has to be added here in the same change.
 KNOWN=("Consort" "Cushion" "DrawnQurve" "Fieldwork" "Flue" "GloriArp" "Lab" "Menagerie" "MIDIcurator" "PitchFold"
        "Practice" "Progression Studio" "RND Companion" "Serpe" "Suite Workspace" "Swoop" "SwoopMIDI" "TakePlayer"
-       "Trace" "Twirl" "Vane" "Vane FX"
-       "Frankensax" "Frankensax FX")
+       "Trace" "Twirl" "Vane" "Vane FX")
+LOCAL_ONLY=("Frankensax" "Frankensax FX")   # built only on Alex's Mac, never by CI
+KNOWN+=("${LOCAL_ONLY[@]}")
 RETIRED=("Consort Next" "Practise")
+# A piece newer than this copy of the uninstaller is still a piece: the
+# installer package leaves a receipt for every bundle it puts in
+# (com.enkerli.suite.<piece>.<format>), so a name with a receipt counts too.
+# (MTILT_RECEIPTS, for tests: a file of receipt ids instead of pkgutil's.)
+if [ -n "${MTILT_RECEIPTS:-}" ]; then PACKAGED="$(cat "$MTILT_RECEIPTS" 2>/dev/null || true)"
+elif command -v pkgutil >/dev/null && [ -z "$ROOT" ]; then
+  PACKAGED="$( { pkgutil --pkgs; pkgutil --volume "$HOME" --pkgs; } 2>/dev/null || true)"
+else PACKAGED=""; fi
+PACKAGED="$(printf '%s\n' "$PACKAGED" | grep -E '^com\.enkerli\.suite\..+\.(au|vst3|clap|app)$' \
+  | sed -E 's/^com\.enkerli\.suite\.//; s/\.(au|vst3|clap|app)$//' | sort -u || true)"
 kind_of() {   # bundle name → piece, retired, test or other
   local k n; n="$(norm "$1")"
   for k in "${KNOWN[@]}"; do [ "$(norm "$k")" = "$n" ] && { echo piece; return; }; done
+  [ -n "$PACKAGED" ] && grep -qxF "$n" <<< "$PACKAGED" && { echo piece; return; }
   for k in "${RETIRED[@]}"; do [ "$(norm "$k")" = "$n" ] && { echo retired; return; }; done
   case "$n" in *test*|*probe*|*pilot*|*debug*|*demo*|*example*|*sandbox*) echo test ;; *) echo other ;; esac
 }
-kind_label() { case "$1" in test) echo "a test build" ;; retired) echo "a name the suite no longer ships" ;; other) echo "not one of the suite's pieces (an older name?)" ;; *) echo "a piece of the suite" ;; esac; }
+kind_label() { case "$1" in test) echo "a test build" ;; retired) echo "a name the suite no longer ships" ;; other) echo "a name this uninstaller doesn't know (an older name, or a newer piece?)" ;; *) echo "a piece of the suite" ;; esac; }
 
 # ── Finding the pieces ──────────────────────────────────────────────────────
 # One line per bundle: name, format, place, path, id, version, built; user folders first.
@@ -249,8 +266,9 @@ show() {
   printf '  ("for you only": ~/Library and ~/Applications; "for everyone": /Library and /Applications)\n'
   if [ "$HAS_DUPES" = 1 ]; then
     printf '\nInstalled twice (mac-uninstall --duplicates keeps the newest copy):\n'
-    awk -F'\t' '$9>1 && $8==1 {print $1 "\t" $2}' "$TABLE" | while IFS="$TAB" read -r p f; do
-      printf '  %s %s\n' "$p" "$f"
+    awk -F'\t' '$9>1 && $8==1 {print $1 "\t" $2 "\t" $3 "\t" $6}' "$TABLE" | while IFS="$TAB" read -r p f pl v; do
+      [ "$v" = - ] && v="the newest" || v="$v"
+      printf '  %-22s keeps %s, %s\n' "$p $f" "$v" "$(place_name "$pl" "$f")"
     done
   fi
   if [ -n "$SPLIT" ]; then
@@ -258,7 +276,7 @@ show() {
     printf '%s\n' "$SPLIT" | sed 's/^/  /'
   fi
   if [ "$HAS_STRAYS" = 1 ]; then
-    printf '\nNot pieces of the suite (mac-uninstall --strays offers to move them to the Trash):\n'
+    printf '\nNot pieces this uninstaller knows (mac-uninstall --strays offers to move them to the Trash):\n'
     show_strays
   fi
 }
@@ -526,17 +544,19 @@ fi
 if [ "$STRAYS" = 1 ]; then
   if [ "$HAS_STRAYS" = 0 ]; then printf 'Every bundle of ours here is one of the suite'"'"'s pieces.\n'
   else
-    printf 'Not pieces of the suite:\n'; show_strays
+    printf 'Not pieces this uninstaller knows:\n'; show_strays
+    awk -F'\t' '$10=="other"{f=1} END{exit !f}' "$TABLE" && \
+      printf 'A name it doesn'"'"'t know may be a piece newer than this uninstaller: it goes only if you type its name.\n'
     picks=""
     if [ "$YES" = 0 ] && [ "$DRY" = 0 ] && [ ${#NAMES[@]} -eq 0 ]; then
-      printf 'Type the names to move to the Trash (separated by commas), "all", "tests" for the test builds, or nothing to stop: '
+      printf 'Type the names to move to the Trash (separated by commas), "all" for the test builds and old names, "tests" for the test builds, or nothing to stop: '
       read -r picks || picks=""
       [ -n "$picks" ] || { printf 'Nothing moved.\n'; exit 0; }
     fi
     while IFS="$TAB" read -r name fmt place path id ver when keep n kind; do
       [ "$kind" != piece ] && in_place "$place" || continue
       take=0
-      case "$(norm "$picks")" in ""|all) take=1 ;; tests|test) [ "$kind" = test ] && take=1 ;; esac
+      case "$(norm "$picks")" in ""|all) [ "$kind" != other ] && take=1 ;; tests|test) [ "$kind" = test ] && take=1 ;; esac
       IFS=',' read -ra pp <<< "$picks"
       for x in ${pp[@]+"${pp[@]}"}; do [ "$(norm "$x")" = "$(norm "$name")" ] && take=1; done
       [ "$take" = 1 ] && ! already "$path" && add_bundle "$name" "$fmt" "$place" "$path"
