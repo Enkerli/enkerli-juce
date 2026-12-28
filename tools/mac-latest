@@ -1,0 +1,222 @@
+#!/bin/bash
+# mac-latest — put the newest build of every MTILT suite piece on this Mac,
+# for you only (~/Library/Audio/Plug-Ins and ~/Applications), standalone
+# apps included, then clear the older copies "for everyone" and show the list.
+#
+#   bash mac-latest              everything below
+#   bash mac-latest --dry-run    say what it would do, change nothing
+#   bash mac-latest --ci-only    only part 1 (no local builds)
+#
+# Written on 2026-12-28, while GitHub's Mac runners were backed up. Where each
+# piece's newest build comes from is decided in the three lists below:
+#
+#   1. FROM_CI     the newest Mac build on GitHub is from the code on main now:
+#                  downloaded with ci-builds (needs gh, signed in), copied in.
+#   2. FROM_MAIN   main changed after the last Mac CI build: built here, from
+#                  mtilt-suite's main, in a worktree of your checkout
+#                  ($WORK/mtilt-suite), so your checkout and its branch stay
+#                  as they are. Each piece's apple/build.sh installs its
+#                  plug-ins in ~/Library; its app is copied to ~/Applications.
+#      Twirl       from twirl-dpf main, built here with that same worktree's page.
+#   3. Cushion     from Vane's cushion/keeps-midi (all of main plus Keep and
+#                  MIDI in takes; not merged yet), built here with CMake.
+#
+# Then mac-uninstall --duplicates --keep home moves each piece's older copy in
+# /Library or /Applications to the Trash (Put Back works; it asks for your
+# password once, to forget the installer's receipts), and mac-uninstall --list
+# shows what is installed. Frankensax and Frankensax FX are never touched.
+#
+# Folders (override any of them before running: CODE=... bash mac-latest):
+#   CODE   ~/Documents/Coding            where your checkouts are
+#   SUITE  $CODE/mtilt-suite             your mtilt-suite checkout
+#   VANE   $CODE/Vane                    your Vane checkout (cloned into WORK if absent)
+#   WORK   $CODE/mtilt-latest            worktrees, downloads, build folders
+#
+# Written for macOS's own bash 3.2: no associative arrays, no set -u.
+
+CODE="${CODE:-$HOME/Documents/Coding}"
+SUITE="${SUITE:-$CODE/mtilt-suite}"
+VANE="${VANE:-$CODE/Vane}"
+WORK="${WORK:-$CODE/mtilt-latest}"
+RAW="https://raw.githubusercontent.com/Enkerli/enkerli-juce/main/tools"
+PLUG="$HOME/Library/Audio/Plug-Ins"
+APPS="$HOME/Applications"
+
+# 1. Pieces whose newest Mac CI build matches main (bundle names, as ci-builds knows them).
+# (These JUCE pieces take their page from mtilt-suite's apps/ when they are built, so a
+# change there, like the Dec 28 redesign, reaches them only with a new build in their repo.)
+FROM_CI=("DrawnQurve" "MIDIcurator" "PitchFold" "RND Companion" "Serpe" "Suite Workspace"
+         "Vane" "Vane FX")
+
+# 2. Pieces built here from mtilt-suite main: plugin folder | app name.
+# Every DPF piece of mtilt-suite: Swoop's build also installs SwoopMIDI.
+FROM_MAIN=("consort-dpf|Consort" "gloriarp-dpf|GloriArp" "proggenie-dpf|Progression Studio"
+           "swoop-dpf|Swoop" "fieldwork-dpf|Fieldwork" "practice-dpf|Practice"
+           "flue-dpf|Flue" "lab-dpf|Lab" "menagerie-dpf|Menagerie" "takeplayer-dpf|TakePlayer"
+           "trace-dpf|Trace")
+
+# 3. Cushion's branch in Vane.
+CUSHION_BRANCH="cushion/keeps-midi"
+
+DRY=0 CI_ONLY=0
+for a in "$@"; do
+  case "$a" in
+    --dry-run) DRY=1 ;;
+    --ci-only) CI_ONLY=1 ;;
+    -h|--help) sed -n '2,/^# Written for/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) printf 'mac-latest: unknown option %s (--help)\n' "$a" >&2; exit 2 ;;
+  esac
+done
+
+DONE=() FAILED=()
+say()  { printf '\n== %s\n' "$*"; }
+die()  { printf 'mac-latest: %s\n' "$*" >&2; exit 1; }
+run()  { if [ "$DRY" = 1 ]; then printf '  would run: %s\n' "$*"; else "$@"; fi; }
+home() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
+
+# A bundle into its place for you only, replacing the copy already there.
+put() {
+  local src="$1" name dest
+  name="$(basename "$src")"
+  case "$name" in
+    *.component) dest="$PLUG/Components" ;;
+    *.vst3)      dest="$PLUG/VST3" ;;
+    *.clap)      dest="$PLUG/CLAP" ;;
+    *.app)       dest="$APPS" ;;
+    *) return 1 ;;
+  esac
+  if [ "$DRY" = 1 ]; then printf '  would put %s in %s\n' "$name" "$(home "$dest")"; return 0; fi
+  mkdir -p "$dest" && rm -rf "${dest:?}/$name" && ditto "$src" "$dest/$name" \
+    && printf '  %s → %s\n' "$name" "$(home "$dest")"
+}
+
+# ── Before anything: the tools this needs ────────────────────────────────────
+[ "$(uname)" = Darwin ] || die "this is for the Mac"
+command -v gh >/dev/null    || die "needs gh: brew install gh, then gh auth login"
+gh auth status >/dev/null 2>&1 || die "gh is not signed in: gh auth login"
+if [ "$CI_ONLY" = 0 ]; then
+  command -v cmake >/dev/null || die "needs cmake (brew install cmake), or run with --ci-only"
+  xcode-select -p >/dev/null 2>&1 || die "needs Xcode's command line tools (xcode-select --install), or --ci-only"
+  [ -e "$SUITE/.git" ] || die "no mtilt-suite checkout at $SUITE (set SUITE=...)"
+fi
+mkdir -p "$WORK/tools"
+for t in ci-builds mac-uninstall; do
+  curl -fsSL -o "$WORK/tools/$t" "$RAW/$t" || die "could not download $t from enkerli-juce main"
+done
+export CPM_SOURCE_CACHE="$WORK/.cpm"   # clap-wrapper's SDKs, downloaded once for every build
+
+# ── 1. Newest Mac CI builds ──────────────────────────────────────────────────
+say "1. From CI (main): ${#FROM_CI[@]} pieces"
+CI="$WORK/ci"
+if [ "$DRY" = 1 ]; then
+  printf '  would download into %s, then copy the bundles of: %s\n' "$(home "$CI")" "${FROM_CI[*]}"
+else
+  rm -rf "$CI"
+  bash "$WORK/tools/ci-builds" --platform mac "$CI" "${FROM_CI[@]}"
+  for p in "${FROM_CI[@]}"; do
+    n=0
+    for ext in component vst3 clap app; do
+      b="$(find "$CI" -type d -name "$p.$ext" -not -path '*.app/*' -not -path '*.component/*' \
+             -not -path '*.vst3/*' -not -path '*.clap/*' 2>/dev/null | head -1)"
+      [ -n "$b" ] && put "$b" && n=$((n + 1))
+    done
+    if [ "$n" -gt 0 ]; then DONE+=("$p (CI, $n bundles)"); else FAILED+=("$p: no bundle in the CI download"); fi
+  done
+fi
+
+# ── 2. Built here from mtilt-suite main ──────────────────────────────────────
+if [ "$CI_ONLY" = 0 ]; then
+  W="$WORK/mtilt-suite"
+  say "2. Built here from mtilt-suite main, in $(home "$W")"
+  run git -C "$SUITE" fetch origin main
+  if [ -e "$W/.git" ]; then
+    # Undo last time's DPF patches, so the submodules can move to main's pins.
+    run git -C "$W" submodule foreach -q --recursive 'git checkout -q -- . 2>/dev/null || true'
+    run git -C "$W" checkout -q --detach origin/main
+  else
+    run git -C "$SUITE" worktree add --detach "$W" origin/main
+  fi
+  run git -C "$W" submodule update --init --recursive plugins/consort-dpf/dpf plugins/enkerli-dpf
+  run make -C "$W/plugins/consort-dpf" patch        # DPF fixes, as CI applies them
+  for line in "${FROM_MAIN[@]}"; do
+    dir="${line%%|*}" app="${line#*|}"
+    printf '\n-- %s\n' "$app"
+    if [ "$DRY" = 1 ]; then
+      printf '  would run: (cd %s && bash apple/build.sh), then copy %s.app\n' "$(home "$W/plugins/$dir")" "$app"
+      continue
+    fi
+    if (cd "$W/plugins/$dir" && bash apple/build.sh); then
+      a="$(find "$W/plugins/$dir/build-mac" -maxdepth 3 -name "$app.app" -not -path '*/CMakeFiles/*' | head -1)"
+      if [ -n "$a" ]; then put "$a"; DONE+=("$app (built from main, with its app)")
+      else DONE+=("$app (built from main; no app found)"); fi
+    else
+      FAILED+=("$app: build failed, see $(home "$W/plugins/$dir/build-mac/build.log")")
+    fi
+  done
+
+  # Twirl: twirl-dpf main, with its page from the same mtilt-suite worktree.
+  T="$WORK/twirl-dpf"
+  printf '\n-- Twirl (twirl-dpf main)\n'
+  if [ -e "$T/.git" ]; then
+    run git -C "$T" submodule foreach -q --recursive 'git checkout -q -- . 2>/dev/null || true'
+    run git -C "$T" fetch -q origin main
+    run git -C "$T" checkout -q --detach FETCH_HEAD
+  else
+    run git clone -q https://github.com/Enkerli/twirl-dpf "$T"
+  fi
+  run git -C "$T" submodule update -q --init --recursive
+  if [ "$DRY" = 1 ]; then
+    printf '  would run: (cd %s && MTILT_SUITE=%s bash apple/build.sh), then copy Twirl.app\n' "$(home "$T")" "$(home "$W")"
+  elif (cd "$T" && MTILT_SUITE="$W" bash apple/build.sh); then
+    a="$(find "$T/build-mac" -maxdepth 3 -name Twirl.app -not -path '*/CMakeFiles/*' | head -1)"
+    if [ -n "$a" ]; then put "$a"; DONE+=("Twirl (built from main, with its app)")
+    else DONE+=("Twirl (built from main; no app found)"); fi
+  else
+    FAILED+=("Twirl: build failed, see $(home "$T/build-mac/build.log")")
+  fi
+
+  # ── 3. Cushion from its branch ─────────────────────────────────────────────
+  V="$WORK/Vane"
+  say "3. Cushion from Vane's $CUSHION_BRANCH, in $(home "$V")"
+  if [ -e "$V/.git" ]; then
+    run git -C "$V" fetch origin "$CUSHION_BRANCH"
+    run git -C "$V" checkout -q --detach FETCH_HEAD
+  elif [ -e "$VANE/.git" ]; then
+    run git -C "$VANE" fetch origin "$CUSHION_BRANCH"
+    run git -C "$VANE" worktree add --detach "$V" FETCH_HEAD
+  else
+    run git clone -q --branch "$CUSHION_BRANCH" https://github.com/Enkerli/Vane "$V"
+  fi
+  CB="$V/Cushion/build-plugin"
+  if [ "$DRY" = 1 ]; then
+    printf '  would build Cushion AU, VST3, CLAP in %s; CMake copies them into %s\n' "$(home "$CB")" "$(home "$PLUG")"
+  elif cmake -S "$V/Cushion" -B "$CB" -DCMAKE_BUILD_TYPE=Release -DCUSHION_PLUGIN=ON -DENKERLI_INSTALL_PLUGINS=ON \
+         > "$WORK/cushion-configure.log" 2>&1 \
+       && cmake --build "$CB" --config Release --parallel "$(sysctl -n hw.ncpu)" \
+            --target Cushion_AU Cushion_VST3 Cushion_CLAP > "$WORK/cushion-build.log" 2>&1; then
+    DONE+=("Cushion (built from $CUSHION_BRANCH)")
+    printf '  Cushion AU, VST3, CLAP → %s\n' "$(home "$PLUG")"
+  else
+    FAILED+=("Cushion: build failed, see $(home "$WORK")/cushion-build.log (or cushion-configure.log)")
+  fi
+fi
+
+# ── Older copies for everyone to the Trash, then the list ────────────────────
+say "Older copies in /Library and /Applications → Trash (your password, once)"
+if [ "$DRY" = 1 ]; then
+  bash "$WORK/tools/mac-uninstall" --duplicates --keep home --dry-run
+else
+  bash "$WORK/tools/mac-uninstall" --duplicates --keep home --yes
+  killall -9 AudioComponentRegistrar 2>/dev/null || true
+fi
+
+say "What is installed now"
+bash "$WORK/tools/mac-uninstall" --list
+
+say "Summary"
+for d in "${DONE[@]}"; do printf '  ok      %s\n' "$d"; done
+if [ "${#FAILED[@]}" -gt 0 ]; then
+  for f in "${FAILED[@]}"; do printf '  FAILED  %s\n' "$f"; done
+fi
+printf '\nRescan plug-ins in Bitwig, and restart Logic, to see the new versions.\n'
+[ "${#FAILED[@]}" = 0 ]
