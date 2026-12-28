@@ -76,6 +76,10 @@ jobs:
       # on the page (not in the installers), which is the price of not
       # unpacking a .pkg to ask it.
       - name: Download the newest installers
+        env:
+          TRIGGER_ID: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.id || '' }}
+          TRIGGER_AT: ${{ github.event.workflow_run.created_at }}
+          TRIGGER_NUMBER: ${{ github.event.workflow_run.run_number }}
         run: |
           set -euo pipefail
           mkdir -p in
@@ -85,6 +89,12 @@ jobs:
               --jq '.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")
                     | "\(.id) \(.created_at[0:10] | gsub("-"; ".")).\(.run_number)"' >> runs.txt
           done
+          # The run that started this one can be missing from that list for a
+          # moment after it ends (Dec 28: DrawnQurve's new Windows installer was
+          # passed over for the one before it), so it is counted by name.
+          if [ -n "$TRIGGER_ID" ] && ! grep -q "^$TRIGGER_ID " runs.txt; then
+            echo "$TRIGGER_ID $(echo "${TRIGGER_AT:0:10}" | tr - .).$TRIGGER_NUMBER" >> runs.txt
+          fi
           [ -s runs.txt ] || { echo "::error::no finished installer run on main"; exit 1; }
           : > arts.json
           for page in 1 2 3 4 5 6 7; do
