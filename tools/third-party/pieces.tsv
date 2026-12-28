@@ -16,7 +16,7 @@ Menagerie	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows
 MIDIcurator	Enkerli/midicurator-plugin	CC0-1.0	juce clap-juce web windows	
 PitchFold	Enkerli/PitchFold	CC0-1.0	juce clap-juce web windows	
 Practice	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
-Progression Studio	Enkerli/progression-studio-plugin	CC0-1.0	juce clap-juce web windows	Its chord-change counts are derived from Impro-Visor's imaginary-book corpus (GPL); no lead sheet is included.
+Progression Studio	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	Its chord-change counts are derived from Impro-Visor's imaginary-book corpus (GPL); no lead sheet is included.
 RND Companion	Enkerli/rnd-companion	Unlicense	juce clap-juce web windows	
 Serpe	Enkerli/rhythm_pattern_explorer	CC0-1.0	juce clap-juce web windows	
 Swoop	Enkerli/mtilt-suite	CC0-1.0	dpf clap-wrapper web windows	
