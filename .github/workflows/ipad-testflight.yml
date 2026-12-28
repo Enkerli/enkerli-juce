@@ -27,7 +27,9 @@
 #                   is not enough.
 #   ASC_KEY_ID      its key ID
 #   ASC_ISSUER_ID   the issuer ID shown above the keys list
-# Variable (optional): IOS_TEAM_ID, default the one EnkerliPlugin.cmake uses.
+# Variable (optional): IOS_TEAM_ID, default B2623T4238: the team that signs the
+# apps already on Alex's iPad (tools/ipad-install's IPAD_TEAM). A TestFlight
+# build only replaces an installed app signed by the same team.
 #
 # Each piece also needs an app record in App Store Connect for its bundle id
 # before the first upload; the first upload of a piece without one fails at
@@ -85,7 +87,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.pieces) }}
     env:
       HAS_ASC: ${{ secrets.ASC_KEY_P8 != '' }}
-      TEAM: ${{ vars.IOS_TEAM_ID || 'P8W7XXJN6C' }}
+      TEAM: ${{ vars.IOS_TEAM_ID || 'B2623T4238' }}
       TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout piece
