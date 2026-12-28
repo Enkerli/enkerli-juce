@@ -17,6 +17,7 @@
 #                  ($WORK/mtilt-suite), so your checkout and its branch stay
 #                  as they are. Each piece's apple/build.sh installs its
 #                  plug-ins in ~/Library; its app is copied to ~/Applications.
+#      Twirl       from twirl-dpf main, built here with that same worktree's page.
 #   3. Cushion     from Vane's cushion/keeps-midi (all of main plus Keep and
 #                  MIDI in takes; not merged yet), built here with CMake.
 #
@@ -42,12 +43,17 @@ PLUG="$HOME/Library/Audio/Plug-Ins"
 APPS="$HOME/Applications"
 
 # 1. Pieces whose newest Mac CI build matches main (bundle names, as ci-builds knows them).
-FROM_CI=("DrawnQurve" "Flue" "Lab" "Menagerie" "MIDIcurator" "PitchFold" "RND Companion"
-         "Serpe" "Suite Workspace" "SwoopMIDI" "TakePlayer" "Trace" "Twirl" "Vane" "Vane FX")
+# (These JUCE pieces take their page from mtilt-suite's apps/ when they are built, so a
+# change there, like the Dec 28 redesign, reaches them only with a new build in their repo.)
+FROM_CI=("DrawnQurve" "MIDIcurator" "PitchFold" "RND Companion" "Serpe" "Suite Workspace"
+         "Vane" "Vane FX")
 
 # 2. Pieces built here from mtilt-suite main: plugin folder | app name.
+# Every DPF piece of mtilt-suite: Swoop's build also installs SwoopMIDI.
 FROM_MAIN=("consort-dpf|Consort" "gloriarp-dpf|GloriArp" "proggenie-dpf|Progression Studio"
-           "swoop-dpf|Swoop" "fieldwork-dpf|Fieldwork" "practice-dpf|Practice")
+           "swoop-dpf|Swoop" "fieldwork-dpf|Fieldwork" "practice-dpf|Practice"
+           "flue-dpf|Flue" "lab-dpf|Lab" "menagerie-dpf|Menagerie" "takeplayer-dpf|TakePlayer"
+           "trace-dpf|Trace")
 
 # 3. Cushion's branch in Vane.
 CUSHION_BRANCH="cushion/keeps-midi"
@@ -147,6 +153,27 @@ if [ "$CI_ONLY" = 0 ]; then
       FAILED+=("$app: build failed, see $(home "$W/plugins/$dir/build-mac/build.log")")
     fi
   done
+
+  # Twirl: twirl-dpf main, with its page from the same mtilt-suite worktree.
+  T="$WORK/twirl-dpf"
+  printf '\n-- Twirl (twirl-dpf main)\n'
+  if [ -e "$T/.git" ]; then
+    run git -C "$T" submodule foreach -q --recursive 'git checkout -q -- . 2>/dev/null || true'
+    run git -C "$T" fetch -q origin main
+    run git -C "$T" checkout -q --detach FETCH_HEAD
+  else
+    run git clone -q https://github.com/Enkerli/twirl-dpf "$T"
+  fi
+  run git -C "$T" submodule update -q --init --recursive
+  if [ "$DRY" = 1 ]; then
+    printf '  would run: (cd %s && MTILT_SUITE=%s bash apple/build.sh), then copy Twirl.app\n' "$(home "$T")" "$(home "$W")"
+  elif (cd "$T" && MTILT_SUITE="$W" bash apple/build.sh); then
+    a="$(find "$T/build-mac" -maxdepth 3 -name Twirl.app -not -path '*/CMakeFiles/*' | head -1)"
+    if [ -n "$a" ]; then put "$a"; DONE+=("Twirl (built from main, with its app)")
+    else DONE+=("Twirl (built from main; no app found)"); fi
+  else
+    FAILED+=("Twirl: build failed, see $(home "$T/build-mac/build.log")")
+  fi
 
   # ── 3. Cushion from its branch ─────────────────────────────────────────────
   V="$WORK/Vane"
