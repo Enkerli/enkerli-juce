@@ -141,7 +141,7 @@ check "strays leave a piece with a receipt alone" '[ -d "$T/root/Library/Audio/P
 # The pieces on Alex's Mac on Dec 28: all of them pieces, no strays;
 # GloriArp in both places, the newer (0.2.0, for you only) kept.
 setup
-for p in Swoop SwoopMIDI Fieldwork Menagerie Trace Lab Practice "Progression Studio" Cushion Frankensax "Frankensax FX"; do
+for p in Swoop SwoopMIDI Fieldwork Menagerie Trace Lab Practice ProgGenie Cushion Frankensax "Frankensax FX"; do
   bundle "$T/home/Library/Audio/Plug-Ins/CLAP/$p.clap" "com.enkerli.$(tr -cd 'a-zA-Z' <<< "$p")" 0.1.0 202612200000
 done
 bundle "$T/home/Library/Audio/Plug-Ins/Components/GloriArp.component" com.enkerli.gloriarp 0.2.0 202612280000

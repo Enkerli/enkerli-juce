@@ -50,7 +50,7 @@ FROM_CI=("DrawnQurve" "MIDIcurator" "PitchFold" "RND Companion" "Serpe" "Suite W
 
 # 2. Pieces built here from mtilt-suite main: plugin folder | app name.
 # Every DPF piece of mtilt-suite: Swoop's build also installs SwoopMIDI.
-FROM_MAIN=("consort-dpf|Consort" "gloriarp-dpf|GloriArp" "proggenie-dpf|Progression Studio"
+FROM_MAIN=("consort-dpf|Consort" "gloriarp-dpf|GloriArp" "proggenie-dpf|ProgGenie"
            "swoop-dpf|Swoop" "fieldwork-dpf|Fieldwork" "practice-dpf|Practice"
            "flue-dpf|Flue" "lab-dpf|Lab" "menagerie-dpf|Menagerie" "takeplayer-dpf|TakePlayer"
            "trace-dpf|Trace")

@@ -1,7 +1,7 @@
 # enkerli-juce
 
 The shared C++/CMake foundation for the MTILT Suite's plugins
-(Vane · Serpe · DrawnQurve · PitchFold · the Progression Studio plugin).
+(Vane · Serpe · DrawnQurve · PitchFold · the ProgGenie plugin).
 JUCE projects break on **settings**, not code — this repo encodes the
 known-good settings once, with the reasons kept next to them, and proves
 them continuously with a pathfinder plugin.

@@ -103,7 +103,7 @@
 # checkout won't always have every sibling yet — then prints a pass/fail
 # summary and exits non-zero if anything failed.
 #
-# Twelve plug-ins (MIDIcurator, Progression Studio, Flue, Consort, GloriArp, Take Player, Fieldwork, Trace, Practice, Menagerie, Lab, Swoop) commit their
+# Twelve plug-ins (MIDIcurator, ProgGenie, Flue, Consort, GloriArp, Take Player, Fieldwork, Trace, Practice, Menagerie, Lab, Swoop) commit their
 # WebUI bundle instead of building it live — the trap that shipped GloriArp two
 # weeks stale twice in July 2026. This script ALWAYS regenerates it first for
 # those, every invocation, so that trap can't recur through this entry point.
@@ -122,7 +122,7 @@
 # (music-suite/plugins/takeplayer-dpf), Fieldwork (music-suite/plugins/fieldwork-dpf), Trace
 # (music-suite/plugins/trace-dpf), Practice (music-suite/plugins/practice-dpf), Menagerie
 # (music-suite/plugins/menagerie-dpf), the Lab (music-suite/plugins/lab-dpf), Swoop (music-suite/plugins/swoop-dpf), Flue (music-suite/plugins/flue-dpf)
-# and Progression Studio (music-suite/plugins/proggenie-dpf), DPF plug-ins, are twelve: their
+# and ProgGenie (music-suite/plugins/proggenie-dpf), DPF plug-ins, are twelve: their
 # apple/build.sh use clap-wrapper. (Consort was a JUCE
 # plug-in in music-suite/plugins/arranger until 2026-12-07; the DPF build took
 # over its identity, aumi Arrg, and the JUCE build was retired. Flue did the
@@ -223,7 +223,7 @@ DRY_RUN=0
 plugin_spec() {
   case "$1" in
     midicurator) printf '%s\n' "midicurator-plugin|aumi|Mcur|MIDIcurator|MIDIcurator|node WebUI/build.mjs ${MUSIC_SUITE}/apps/MIDIcurator|1|-|-" ;;
-    proggenie)   printf '%s\n' "music-suite/plugins/proggenie-dpf|script|Prst|Progression Studio|Progression Studio|node WebUI/build.mjs ${MUSIC_SUITE}/apps/progression-studio && bash apple/build.sh|0|-|-" ;;
+    proggenie)   printf '%s\n' "music-suite/plugins/proggenie-dpf|script|Prst|ProgGenie|ProgGenie|node WebUI/build.mjs ${MUSIC_SUITE}/apps/progression-studio && bash apple/build.sh|0|-|-" ;;
     pitchfold)   printf '%s\n' "PitchFold|aumi|Pqf1|PitchFold|PitchFold|-|1|-|-" ;;
     vane)        printf '%s\n' "Vane|aumu|VAne|Vane|Vane|-|1|-DVANE_BUILD_CUSHION=OFF|VaneFX" ;;
     cushion)     printf '%s\n' "Vane/Cushion|aufx|Cush|Cushion|Cushion|-|1|-DCUSHION_PLUGIN=ON|-" ;;
