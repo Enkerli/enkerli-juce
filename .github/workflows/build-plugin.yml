@@ -12,6 +12,25 @@
 # The WebUI source lives in the music-suite monorepo, checked out as a sibling
 # and its deps installed (esbuild bundles it during the CMake build). JUCE is
 # fetched (or a vendored copy is used); enkerli-juce is the one submodule.
+#
+# Mac legs (macOS and iOS) and Alex's own Mac (Dec 29). GitHub runs five macOS
+# jobs at a time across the account, so Mac legs queued for an hour on busy
+# nights. Three things keep them down:
+#   * iOS builds on the default branch, tags and hand-started runs only, as
+#     Windows does (an unsigned compile that nobody relies on per branch).
+#   * A pull request from a branch of the same repository builds no Mac leg:
+#     the push of that branch already builds the same commit, and its checks
+#     show on the pull request. Fork pull requests still build on GitHub.
+#   * A newer push to a branch cancels that branch's older run, leg by leg.
+#     On the default branch a newer run only replaces one still waiting.
+# And the caller repository's variable MAC_RUNNER, when set, sends Mac legs of
+# pushes and hand-started runs to a self-hosted runner carrying that label
+# (with self-hosted, macOS, ARM64): Alex's Mac, label mbam1. Unset, or for any
+# other event (pull requests above all, so nobody else's code runs on that
+# Mac), they run on GitHub's macos-latest as before. While the Mac is off, the
+# variable is deleted and nothing else changes. On a self-hosted runner nothing
+# is installed outside the runner's own folder: no plugin copied into the
+# plug-in folders, npm's global installs and cache and ccache's cache inside it.
 name: build-plugin
 
 on:
@@ -53,8 +72,9 @@ on:
         default: main
       ios:
         description: >-
-          Build the unsigned iOS leg. Default true, which is the historical
-          behaviour. Set false in repos whose iOS builds are done by hand in
+          Build the unsigned iOS leg on the default branch, tags and
+          hand-started runs (other branches skip it since Dec 29, to spare
+          the Mac runners). Default true. Set false in repos whose iOS builds are done by hand in
           Xcode -- the leg costs a macOS runner and roughly doubles the wall
           clock of a cold run for a check they are not relying on.
         type: boolean
@@ -75,7 +95,6 @@ env:
 jobs:
   build:
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +104,10 @@ jobs:
         # an `if` on the job still spins up the runner.
         #
         # iOS shares the macOS runner; ios=true switches to the Xcode generator
-        # and an unsigned build (device signing is out of CI scope).
+        # and an unsigned build (device signing is out of CI scope). Like
+        # Windows it builds on the default branch, tags and hand-started runs.
+        # The macOS leg is left out of a same-repository pull request, whose
+        # branch push builds the same commit. Both Mac legs carry `mac`.
         #
         # The legs carry `linux`/`windows` flags rather than being recognised by
         # runner name. Steps used to test `matrix.os == 'ubuntu-latest'`, which
@@ -101,14 +123,45 @@ jobs:
         # not existing. Building against the older glibc costs nothing and drops
         # the floor to 2.35.
         include: >-
-          ${{ fromJSON(format('[{0}{1}{2}]',
-            '{"os":"macos-latest","name":"macOS"},{"os":"ubuntu-22.04","name":"Linux","linux":true}',
+          ${{ fromJSON(format('[{0}{1}{2}{3}]',
+            '{"os":"ubuntu-22.04","name":"Linux","linux":true}',
+            (github.event_name != 'pull_request'
+              || github.event.pull_request.head.repo.full_name != github.repository)
+              && ',{"os":"macos-latest","name":"macOS","mac":true}' || '',
             (inputs.windows != 'never' && (inputs.windows == 'always' || inputs.pluginval
               || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
               || startsWith(github.ref, 'refs/tags/')))
               && ',{"os":"windows-latest","name":"Windows","windows":true}' || '',
-            inputs.ios && ',{"os":"macos-latest","name":"iOS","ios":true}' || '')) }}
+            (inputs.ios
+              && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+                || startsWith(github.ref, 'refs/tags/')
+                || github.event_name == 'workflow_dispatch'))
+              && ',{"os":"macos-latest","name":"iOS","ios":true,"mac":true}' || '')) }}
+    # Mac legs go to the runner named by the caller's MAC_RUNNER variable for
+    # pushes and hand-started runs only (see the top of this file).
+    runs-on: >-
+      ${{ matrix.mac && vars.MAC_RUNNER != ''
+        && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        && fromJSON(format('["self-hosted","macOS","ARM64","{0}"]', vars.MAC_RUNNER))
+        || matrix.os }}
+    # One run per branch and leg: a newer push replaces an older run's leg,
+    # waiting or running; on the default branch it only replaces one waiting.
+    # The event is in the group so a pull request's Linux leg and its branch's
+    # push never cancel each other.
+    concurrency:
+      group: build-plugin-${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}-${{ matrix.name }}
+      cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
     steps:
+      # On a self-hosted runner (Alex's Mac) npm's global installs and its
+      # cache stay in the runner's folders, not in the Mac's own npm.
+      - name: Keep npm inside the runner (self-hosted)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          echo "NPM_CONFIG_PREFIX=$RUNNER_TEMP/npm-global" >> "$GITHUB_ENV"
+          echo "NPM_CONFIG_CACHE=$RUNNER_TOOL_CACHE/npm-cache" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/npm-global/bin" >> "$GITHUB_PATH"
+
       - name: Checkout plugin
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with:
@@ -168,9 +221,27 @@ jobs:
       # generator, which has no launcher: it reaches ccache through wrapper
       # compilers set as Xcode's CC/CXX (next step).
       - name: ccache
+        if: runner.environment == 'github-hosted'
         uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af   # v1.2
         with:
           key: ${{ github.event.repository.name }}-${{ matrix.name }}
+
+      # The action above writes ccache's own settings file and installs ccache
+      # with Homebrew when it is missing: on Alex's Mac that would change his
+      # ccache and his Homebrew. There the cache is set by environment alone,
+      # in the runner's tool cache, where it also stays between runs.
+      - name: ccache (self-hosted)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v ccache >/dev/null || { echo "::error::ccache is missing on this runner: brew install ccache"; exit 1; }
+          {
+            echo "CCACHE_DIR=$RUNNER_TOOL_CACHE/ccache"
+            echo "CCACHE_MAXSIZE=5G"
+            echo "CCACHE_COMPRESS=true"
+            echo "CCACHE_COMPILERCHECK=content"
+          } >> "$GITHUB_ENV"
 
       # Xcode calls whatever CC/CXX name, so these wrappers hand each compile to
       # ccache with Xcode's real clang. The sloppiness list is what Xcode builds
@@ -182,9 +253,16 @@ jobs:
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/ccache-xcode"; mkdir -p "$dir"
+          # On a self-hosted runner the cache is set by environment (above);
+          # carried into the wrappers in case Xcode does not pass it on.
+          cachevars=":"
+          if [ -n "${CCACHE_DIR:-}" ]; then
+            cachevars="export CCACHE_DIR='$CCACHE_DIR' CCACHE_MAXSIZE='$CCACHE_MAXSIZE' CCACHE_COMPRESS=true CCACHE_COMPILERCHECK=content"
+          fi
           for t in clang clang++; do
             cat > "$dir/$t" <<EOF
           #!/bin/sh
+          $cachevars
           export CCACHE_SLOPPINESS=clang_index_store,file_stat_matches,include_file_ctime,include_file_mtime,ivfsoverlay,modules,pch_defines,system_headers,time_macros
           export CCACHE_BASEDIR="$GITHUB_WORKSPACE"
           exec ccache "$(xcrun -f $t)" "\$@"
@@ -203,9 +281,13 @@ jobs:
       - name: Configure (desktop)
         if: ${{ !matrix.ios }}
         working-directory: plugin
+        # ENKERLI_INSTALL_PLUGINS=OFF: the builds stay in the build tree. ON
+        # (the archetype's default) copies them into the user plug-in folders,
+        # which on a self-hosted Mac would replace the plugins its owner plays.
         run: >-
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DENKERLI_INSTALL_PLUGINS=OFF
           ${{ inputs.cmake-args }}
 
       - name: Configure (iOS)
